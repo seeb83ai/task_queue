@@ -1,6 +1,6 @@
 ---
 title: "Epics, subtasks and dependencies from trackers"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [03-inbox, 11-merge-step]
@@ -14,10 +14,10 @@ Adding an epic or a ticket with children imports the children. Unknown blockers 
 
 ## Acceptance criteria
 
-- [ ] An epic is never planned or implemented; its state is derived from its children
-- [ ] Children of an added ticket are imported as `new` with `parent_id`
-- [ ] Unimported `blocked_by` tickets become `proposed` with `source=dependency:<id>`
-- [ ] Blocked tasks are not claimed by implement and not merged; dashboard shows a badge; tracker event `blocked` is emitted
+- [x] An epic is never planned or implemented; its state is derived from its children
+- [x] Children of an added ticket are imported as `new` with `parent_id`
+- [x] Unimported `blocked_by` tickets become `proposed` with `source=dependency:<id>`
+- [x] Blocked tasks are not claimed by implement and not merged; dashboard shows a badge; tracker event `blocked` is emitted
 
 ## Blocked by
 

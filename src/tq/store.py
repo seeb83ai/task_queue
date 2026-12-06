@@ -206,3 +206,29 @@ def update_run(db, run_id, **fields):
 def update_task(db, task_id, **fields):
     fields["updated_at"] = now()
     db.execute(f"UPDATE tasks SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), task_id))
+
+
+LIFECYCLE = ("proposed", "new", "planning", "planned", "approved", "implementing", "in_review", "mergeable", "done")
+
+
+def update_epics(db, cfg=None):
+    """Epics sit outside the state machine: done if all children are done, cancelled if all are
+    cancelled, else the earliest lifecycle state among open children. Returns epics that became done."""
+    became_done = []
+    for epic in db.execute("SELECT id, state FROM tasks WHERE kind='epic'").fetchall():
+        kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (epic[0],))]
+        if not kids:
+            continue
+        live = [k for k in kids if k in LIFECYCLE]
+        state = ("cancelled" if all(k == "cancelled" for k in kids) else
+                 min(live, key=LIFECYCLE.index) if live else "cancelled")
+        if state != epic[1]:
+            update_task(db, epic[0], state=state)
+            if state == "done":
+                became_done.append(epic[0])
+    return became_done
+
+
+def is_blocked(db, task_id):
+    return db.execute("""SELECT 1 FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
+                         WHERE d.task_id=? AND b.state!='done'""", (task_id,)).fetchone() is not None

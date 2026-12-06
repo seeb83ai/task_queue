@@ -12,7 +12,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
 
 
 def state(db):
-    return {"tasks": store.list_tasks(db), "prs": store.list_table(db, "prs"),
+    tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
+    return {"tasks": tasks, "prs": store.list_table(db, "prs"),
             "runs": [r for r in store.list_table(db, "runs") if r["result"] == "running"]}
 
 

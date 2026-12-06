@@ -107,9 +107,7 @@ def finish(db, cfg, run):
                  prompt=f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
 
 
-def blocked(db, task_id):
-    return db.execute("""SELECT 1 FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
-                         WHERE d.task_id=? AND b.state!='done'""", (task_id,)).fetchone() is not None
+blocked = store.is_blocked
 
 
 def tick(db, cfg):

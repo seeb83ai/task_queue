@@ -50,8 +50,39 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
         t = platforms.get(cfg, instance).fetch(ref)
     except LookupError as e:
         raise NotFound(str(e)) from e
-    return store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo,
-                          priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash)
+    tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo,
+                         priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash,
+                         kind="epic" if t.is_epic else "task")
+    link(db, cfg, store.get_task(db, tid), t)
+    return tid
+
+
+def find(db, instance, ref):
+    row = db.execute("SELECT id FROM tasks WHERE instance=? AND ext_ref=?", (instance, ref)).fetchone()
+    return row[0] if row else None
+
+
+def link(db, cfg, task, t):
+    """Import children (same state as the parent) and blockers (inbox); add deps; emit `blocked`."""
+    for child in t.children:
+        if not find(db, task["instance"], child):
+            cid = import_ticket(db, cfg, task["instance"], child, source=f"child:{task['id']}",
+                                state=task["state"] if task["state"] in ("new", "proposed") else "new", repo=task["repo"])
+            store.update_task(db, cid, parent_id=task["id"])
+    for ref in t.blocked_by:
+        bid = find(db, task["instance"], ref)
+        if bid is None:
+            try:
+                bid = import_ticket(db, cfg, task["instance"], ref, source=f"dependency:{task['id']}", state="proposed")
+            except (NotFound, Invalid) as e:
+                note(db, f"blocked by {ref}, which could not be imported: {e}", task_id=task["id"])
+                continue
+        if db.execute("INSERT OR IGNORE INTO deps VALUES (?, ?)", (task["id"], bid)).rowcount \
+                and store.get_task(db, bid)["state"] != "done":
+            try:
+                platforms.get(cfg, task["instance"]).emit(task["ext_ref"], "blocked")
+            except Exception as e:  # noqa: BLE001 – tracker events are cosmetic
+                store.update_task(db, task["id"], error=f"tracker event blocked: {e}"[:500])
 
 
 def current_run(db):
@@ -142,10 +173,15 @@ def approve(db, cfg, task_id):
         for s in p.subtasks:
             for b in s.get("blocked_by") or []:
                 blocker = ids.get(b) or (db.execute("SELECT id FROM tasks WHERE ext_ref=?", (b,)).fetchone() or [None])[0]
+                if not blocker and (found := platforms.resolve(cfg, b)):
+                    try:
+                        blocker = import_ticket(db, cfg, *found, source=f"dependency:{ids[s['key']]}", state="proposed")
+                    except (NotFound, Invalid):
+                        pass
                 if blocker:
                     db.execute("INSERT INTO deps VALUES (?, ?)", (ids[s["key"]], blocker))
-                else:  # ponytail: unknown external blocker only noted; implicit pull comes with issue 12
-                    note(db, f"blocked by {b} (not imported)", task_id=ids[s["key"]])
+                else:
+                    note(db, f"blocked by {b}, which could not be imported", task_id=ids[s["key"]])
         store.transition(db, task_id, "approved")
         db.execute("COMMIT")
     except Exception:

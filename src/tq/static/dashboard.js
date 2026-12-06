@@ -14,6 +14,7 @@ export function badges(state, task) {
   const run = (state.runs || []).find(r => r.task_id === task.id && r.result === "running");
   return [
     ...(run ? [{ kind: "run", text: run.role }] : []),
+    ...(task.blocked ? [{ kind: "blocked", text: "blocked" }] : []),
     ...(task.attention ? [{ kind: "attention", text: task.attention }] : []),
   ];
 }
@@ -27,7 +28,7 @@ function render(state) {
       ${c.tasks.map(t => `<article class="card" data-id="${t.id}">
         <div class="meta">#${t.id} · ${t.priority}${t.repo ? " · " + esc(t.repo) : ""}</div>
         <div class="title">${esc(t.title)}</div>
-        ${badges(state, t).map(b => `<div class="badge ${b.kind}">${b.kind === "run" ? "● " : "⚠ "}${esc(b.text)}</div>`).join("")}
+        ${badges(state, t).map(b => `<div class="badge ${b.kind}">${{ run: "● ", blocked: "⛔ " }[b.kind] || "⚠ "}${esc(b.text)}</div>`).join("")}
         ${actionsFor(t).map(a => `<button data-action="${a}" data-id="${t.id}">${a}</button>`).join("")}
         </article>`).join("")}
     </section>`).join("");

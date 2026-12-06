@@ -37,3 +37,7 @@ test("badges show running agent and attention", () => {
 test("planned tasks offer approve and replan", () => {
   assert.deepEqual(actionsFor({ state: "planned" }), ["approve", "replan"]);
 });
+
+test("blocked tasks get a badge", () => {
+  assert.deepEqual(badges({ runs: [] }, { id: 1, blocked: true }), [{ kind: "blocked", text: "blocked" }]);
+});

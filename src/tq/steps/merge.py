@@ -65,3 +65,5 @@ def tick(db, cfg):
     merge_ready(db, cfg)
     cleanup(db, cfg)
     complete(db, cfg)
+    for epic in store.update_epics(db):
+        emit(db, cfg, store.get_task(db, epic), "done")

@@ -92,3 +92,14 @@ def test_import_file_ticket(env, setup):
         ("Fix bug", "Steps", "P1", "files", "file:bug", "new")
     with pytest.raises(actions.Invalid, match="already imported"):
         actions.add(db, "file:bug", cfg=cfg)
+
+
+def test_approve_pulls_unknown_external_blocker(env, setup):
+    db, cfg, tid = setup
+    (env / "tickets").mkdir(exist_ok=True)
+    (env / "tickets" / "ext.md").write_text("---\ntitle: External\n---\nx\n")
+    store.update_task(db, tid, plan_md=PLAN.replace("blocked_by: [cfg]", "blocked_by: [cfg, file:ext]"))
+    actions.act(db, cfg, tid, "approve")
+    ext = next(t for t in store.list_tasks(db) if t["ext_ref"] == "file:ext")
+    assert ext["state"] == "proposed"
+    assert any(d["blocked_by_id"] == ext["id"] for d in store.list_table(db, "deps"))

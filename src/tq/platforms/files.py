@@ -42,7 +42,7 @@ class Files:
         return Ticket(ref=ref, instance=self.name, title=meta.get("title", path.stem), body=body, status=status,
                       priority=meta.get("priority"), assignee=meta.get("assignee"), url=str(path),
                       parent=meta.get("parent"), children=children, blocked_by=meta.get("blocked_by") or [],
-                      closed=status in CLOSED, comments=comments)
+                      closed=status in CLOSED, comments=comments, is_epic=meta.get("type") == "epic")
 
     def me(self):
         return self.inst_user
