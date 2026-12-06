@@ -48,10 +48,11 @@
   :is(button, select, a, input, .card):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   /* board */
-  #board { display: flex; gap: 10px; align-items: flex-start; height: calc(100vh - 52px); padding: 14px 20px; overflow-x: auto; }
-  .column { flex: 0 0 272px; display: flex; flex-direction: column; max-height: 100%; background: var(--panel); border-radius: 10px; padding: 6px; --status: var(--faint); }
+  #board { display: flex; gap: 10px; align-items: stretch; height: calc(100vh - 52px); padding: 14px 20px; overflow-x: auto; }
+  .column { flex: 1 1 0; min-width: 190px; max-width: 320px; display: flex; flex-direction: column; max-height: 100%; background: var(--panel); border-radius: 10px; padding: 6px; --status: var(--faint); }
   .column h2 { display: flex; align-items: center; gap: 8px; margin: 2px 6px 8px; font-size: 13px; font-weight: 600; text-transform: capitalize; }
   .column h2::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--status); }
+  .column h2 { white-space: nowrap; }
   .column h2 span { color: var(--faint); font-weight: 500; }
   .column .cards { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 8px; }
   .column[data-column=proposed] { --status: var(--faint); } .column[data-column=proposed] h2::before { border-style: dashed; }
@@ -63,10 +64,6 @@
   .column[data-column=in_review]    { --status: #12a594; }
   .column[data-column=mergeable]    { --status: #29a383; }
   .column[data-column=done]         { --status: var(--green); } .column[data-column=done] h2::before { background: var(--status); }
-  /* empty columns collapse to a slim strip, as in most trackers */
-  .column:not(:has(.card)) { flex: 0 0 40px; padding: 10px 0; align-items: center; background: transparent; border: 1px dashed var(--line); }
-  .column:not(:has(.card)) h2 { writing-mode: vertical-rl; margin: 0; color: var(--muted); font-weight: 500; }
-  .column:not(:has(.card)) h2 span { display: none; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 11px 10px; cursor: pointer;
           box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s; }
   .card:hover { border-color: var(--line-strong); box-shadow: 0 2px 8px rgba(16,17,20,.08); }
