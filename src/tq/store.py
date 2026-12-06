@@ -13,7 +13,7 @@ TRANSITIONS = {
     "new": {"planning", "planned"},
     "planning": {"planned", "new"},
     "planned": {"approved", "new"},
-    "approved": {"implementing"},
+    "approved": {"implementing", "done"},
     "implementing": {"in_review", "approved"},
     "in_review": {"mergeable", "done"},
     "mergeable": {"done", "in_review"},
@@ -93,6 +93,7 @@ MIGRATIONS = [
       posted_id TEXT
     );
     """,
+    "ALTER TABLE prs ADD COLUMN merge_requested_at TEXT;",
 ]
 
 

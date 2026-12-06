@@ -114,6 +114,7 @@ States: `proposed, rejected, new, planning, planned, approved, implementing, in_
 | `planned` | `approved` | `tq approve`, or `auto_approve_plans` |
 | `planned` | `new` | `tq replan [--reason]` (the reason becomes a note) |
 | `approved` | `implementing` | implement step claims (not blocked, not paused) |
+| `approved` | `done` | container task without own PRs: all subtasks done |
 | `implementing` | `in_review` | checks green, all PRs pushed and opened |
 | `in_review` | `mergeable` | every PR of the task is `mergeable` or `merged` |
 | `in_review`/`mergeable` | `done` | every PR `merged` and every subtask `done` |

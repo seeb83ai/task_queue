@@ -76,3 +76,13 @@ def rebase(repo, path, onto):
 def rebase_in_progress(path):
     return any((Path(path) / run("rev-parse", "--git-path", d, cwd=path)).exists()
                for d in ("rebase-merge", "rebase-apply"))
+
+
+def delete_branch(repo, branch):
+    """Delete a merged tq branch locally and on origin; missing branches are fine."""
+    with _locks[str(Path(repo))]:
+        for args in (("branch", "-D", branch), ("push", "-q", "origin", "--delete", branch)):
+            try:
+                run(*args, cwd=repo)
+            except GitError:
+                pass

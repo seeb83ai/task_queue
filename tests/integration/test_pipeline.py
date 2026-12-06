@@ -35,3 +35,24 @@ def test_idea_to_draft_pr(env, cfg, fake_claude):
     assert [n["text"] for n in task["notes"]] == ["decided: plain text file"]
     [pr] = Fake("fake", cfg["instances"]["fake"]).prs()
     assert pr["draft"] and pr["title"] == "Add an ok file"
+
+
+def test_idea_to_done_with_automerge(env, cfg, fake_claude):
+    from tq.steps import merge, watch
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake"), "automerge": True, "merge_via": "service"}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api", "checks": ["test -f ok.txt"]}
+    fake_claude.behave(BEHAVIOR)
+    db = store.connect(env / "tq.db")
+    fake = Fake("fake", cfg["instances"]["fake"])
+
+    tid = actions.add(db, "Ship an ok file", cfg=cfg)
+    plan.tick(db, cfg); fake_claude.wait_idle()
+    actions.act(db, cfg, tid, "approve")
+    implement.tick(db, cfg); fake_claude.wait_idle(); implement.tick(db, cfg)
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg)                     # draft -> ready
+    fake.set_pr(1, approvals=1)
+    watch.tick(db, cfg)                     # ready -> mergeable
+    merge.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "done" and fake.fetch(task["ext_ref"]).closed

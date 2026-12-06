@@ -10,7 +10,7 @@ ALLOWED = {
     ("new", "planning"), ("new", "planned"),
     ("planning", "planned"), ("planning", "new"),          # recovery
     ("planned", "approved"), ("planned", "new"),
-    ("approved", "implementing"),
+    ("approved", "implementing"), ("approved", "done"),       # container without own PRs
     ("implementing", "in_review"), ("implementing", "approved"),  # recovery
     ("in_review", "mergeable"), ("in_review", "done"),
     ("mergeable", "done"), ("mergeable", "in_review"),     # approval or CI lost
