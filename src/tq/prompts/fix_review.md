@@ -13,7 +13,7 @@ $section
 $notes
 
 # How to work
-- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
+- Your session starts in a folder that contains the worktrees. Run git as `git -C <worktree> ...`, never `cd <dir> && git ...` (Claude Code stops that for a confirmation). For tests, run `cd <worktree>` on its own, then the check.
 - For each comment: change the code, or answer with `tq pr reply <comment id> "<text>"`.
 - If a comment is unclear or you disagree, reply with a question or your reasoning instead of changing code blindly.
 - After a code change, reply briefly what you changed.

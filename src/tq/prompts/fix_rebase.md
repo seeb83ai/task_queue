@@ -12,7 +12,7 @@ $section
 $notes
 
 # How to work
-- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
+- Your session starts in a folder that contains the worktrees. Run git as `git -C <worktree> ...`, never `cd <dir> && git ...` (Claude Code stops that for a confirmation). For tests, run `cd <worktree>` on its own, then the check.
 - Resolve each conflict so that both the default branch's changes and this PR's intent survive.
 - `git add` the resolved files and run `GIT_EDITOR=true git rebase --continue` until the rebase is complete.
 - Run the tests that cover the conflicted files.

@@ -13,7 +13,7 @@ $notes
 $repos
 
 # How to work
-0. The repositories are subfolders of your working folder; read each repo's CLAUDE.md.
+0. The repositories are subfolders of your working folder; read each repo's CLAUDE.md. Run git as `git -C <repo folder> ...`, never `cd <dir> && git ...`.
 1. Research first: read the code, CLAUDE.md, README, the ticket and linked tickets. Answer every question you can from them.
 2. $mode_rule
 3. Write decisions and learnings that are not in the ticket with `tq note "<text>"`.

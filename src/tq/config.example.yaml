@@ -30,6 +30,7 @@ agents:
   permission_mode: acceptEdits
   allowed_tools:
     - "Bash(tq *)"
+    - "Bash(git -C *)"         # agents work from the session folder
     - "Bash(git status*)"
     - "Bash(git diff*)"
     - "Bash(git log*)"
@@ -43,6 +44,7 @@ agents:
     - "Bash(make *)"
   disallowed_tools:
     - "Bash(git push*)"        # the service pushes, never the agent
+    - "Bash(git -C * push*)"
     - "Bash(git reset --hard*)"
     - "Bash(rm -rf*)"
 

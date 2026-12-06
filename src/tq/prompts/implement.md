@@ -17,7 +17,7 @@ $worktrees
 $checks
 
 # How to work
-- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
+- Your session starts in a folder that contains the worktrees. Run git as `git -C <worktree> ...`, never `cd <dir> && git ...` (Claude Code stops that for a confirmation). For tests, run `cd <worktree>` on its own, then the check.
 - Work test-first: write a failing test, make it pass, refactor.
 - Work only in the worktrees above. Commit your work in each worktree. Never push: the service pushes and opens the PRs.
 - Run the checks yourself before you finish.
