@@ -20,7 +20,7 @@ def setup(env, cfg, repo):
         tid = store.add_task(db, title=title, source="user", state=task_state, instance="fake", ext_ref=ref,
                              parent_id=parent)
         branch = f"tq/{key}-{tid}"
-        wt = git.worktree(repo, env / "wt" / "api" / branch, ref="origin/main", branch=branch)
+        wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
         sh("commit", "--allow-empty", "-qm", title, cwd=wt)
         git.push(repo, wt, branch)
         number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=False)

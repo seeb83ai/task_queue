@@ -13,6 +13,7 @@ $section
 $notes
 
 # How to work
+- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
 - Find the cause in the log. Run the failing command locally if you can.
 - Fix code or tests, never weaken a test to make it pass.
 - Commit in the worktree. Never push: the service pushes.

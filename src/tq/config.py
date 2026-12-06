@@ -38,6 +38,16 @@ def worktrees(cfg):
     return Path(cfg.get("service", {}).get("worktrees", "~/.tq/worktrees")).expanduser()
 
 
+def session_dir(cfg, session):
+    """Plain folder an agent session starts in. Claude Code only trusts it through its parent
+    (~/.tq/worktrees) because it is not a git root; the git worktrees live inside it."""
+    return worktrees(cfg) / session
+
+
+def worktree(cfg, session, repo_name):
+    return session_dir(cfg, session) / repo_name
+
+
 def model(cfg, role):
     m = cfg.get("models", {}).get(role, {})
     return m.get("model", "sonnet"), m.get("effort", "medium")

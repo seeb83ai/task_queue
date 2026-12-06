@@ -1,5 +1,6 @@
 """Step 5: merge mergeable PRs (if automerge), then clean up and complete tasks. Manual merges count too."""
 import json
+import shutil
 
 from tq import config, git, platforms, store
 from tq.steps import watch
@@ -29,10 +30,12 @@ def merge_ready(db, cfg):
 def cleanup(db, cfg):
     for pr in db.execute("SELECT * FROM prs WHERE state='merged' AND branch IS NOT NULL").fetchall():
         repo = config.repos(cfg)[pr["repo"]]
-        wt = config.worktrees(cfg) / pr["repo"] / pr["branch"]
+        wt = config.worktree(cfg, pr["branch"], pr["repo"])
         if wt.exists():
             git.remove(repo["path"], wt)
             git.delete_branch(repo["path"], pr["branch"])
+            if not any(p.is_dir() for p in wt.parent.iterdir()):   # last repo of the session
+                shutil.rmtree(wt.parent, ignore_errors=True)
 
 
 def complete(db, cfg):

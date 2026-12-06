@@ -11,7 +11,7 @@ def test_restart_during_implement_completes(env, cfg, fake_claude):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="Survive", source="user", state="planned", plan_md=PLAN)
     actions.act(db, cfg, tid, "approve")
-    fake_claude.behave('sleep 0.5; echo x > x.txt && git add x.txt && git commit -qm x && tq done')
+    fake_claude.behave('sleep 0.5; cd api && echo x > x.txt && git add x.txt && git commit -qm x && tq done')
     implement.tick(db, cfg)
     db.close()                                       # daemon dies; the claude session keeps running
 

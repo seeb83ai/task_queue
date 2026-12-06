@@ -12,6 +12,7 @@ $section
 $notes
 
 # How to work
+- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
 - Resolve each conflict so that both the default branch's changes and this PR's intent survive.
 - `git add` the resolved files and run `GIT_EDITOR=true git rebase --continue` until the rebase is complete.
 - Run the tests that cover the conflicted files.

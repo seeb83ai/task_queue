@@ -17,7 +17,7 @@ The short id is on the line `backgrounded · <id> · <name>`. `--resume`, `attac
 ### Workspace trust
 `claude --bg` refuses an untrusted directory:
 `Workspace not trusted. Run \`claude\` in <dir> once and accept the trust prompt, then retry.`
-Trust is inherited by subdirectories. **Setup step:** run `claude` once in `~/.tq/worktrees` and accept the prompt. `tq init` prints this hint. A start that fails this way sets `needs_user`.
+Trust is inherited by plain subdirectories, **but not by a git worktree inside a trusted folder**: a worktree is its own git root, and the trust lookup stops there (found in the live test, 2026-12-06). So every session starts in a plain session folder `~/.tq/worktrees/<session>/` that contains the worktrees (`<session>/<repo>/`). **Setup step:** run `claude` once in `~/.tq/worktrees` and accept the prompt. `tq init` prints this hint. A start that fails this way sets `needs_user`.
 
 ### Session list: `claude agents --json --all`
 ```json

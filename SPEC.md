@@ -36,7 +36,7 @@ Dependencies: `httpx`, `pyyaml`. Dev dependencies: `pytest`, `pytest-asyncio`, `
 |---|---|---|
 | Config | `~/.config/tq/config.yaml` | `TQ_CONFIG` |
 | DB | `service.db` | `TQ_DB` |
-| Worktrees | `service.worktrees` | – |
+| Worktrees | `service.worktrees`; a session folder `<worktrees>/<session>/` holds one worktree per repo (`<session>/<repo>/`), so Claude Code trusts the session through its parent | – |
 | Agent run id | – | `TQ_RUN_ID` (set by `agents` for every session) |
 
 ## 3. Schema

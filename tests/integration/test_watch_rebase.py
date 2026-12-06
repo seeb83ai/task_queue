@@ -15,7 +15,7 @@ def setup(env, cfg, repo):
     cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="Rebase me", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n")
-    wt = git.worktree(repo, env / "wt" / "api" / BRANCH, ref="origin/main", branch=BRANCH)
+    wt = git.worktree(repo, env / "wt" / BRANCH / "api", ref="origin/main", branch=BRANCH)
     (wt / "file.txt").write_text("branch\n")
     sh("add", ".", cwd=wt)
     sh("commit", "-qm", "branch change", cwd=wt)
@@ -50,7 +50,7 @@ def test_conflict_starts_rebase_agent_and_force_pushes(setup, repo, fake_claude)
     db, cfg, fake, wt = setup
     advance_main(repo, "file.txt", "main\n")
     fake.set_pr(1, ci="green", conflict=True)
-    fake_claude.behave('echo resolved > file.txt && git add file.txt && GIT_EDITOR=true git rebase --continue && tq done')
+    fake_claude.behave('cd api && echo resolved > file.txt && git add file.txt && GIT_EDITOR=true git rebase --continue && tq done')
     watch.tick(db, cfg)
     [run] = store.running_runs(db)
     assert run["role"] == "fix_rebase"

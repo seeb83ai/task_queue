@@ -19,7 +19,7 @@ def setup(env, cfg, repo):
     cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="Review me", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n")
-    wt = git.worktree(repo, env / "wt" / "api" / BRANCH, ref="origin/main", branch=BRANCH)
+    wt = git.worktree(repo, env / "wt" / BRANCH / "api", ref="origin/main", branch=BRANCH)
     sh("commit", "--allow-empty", "-qm", "work", cwd=wt)
     git.push(repo, wt, BRANCH)
     fake = Fake("fake", cfg["instances"]["fake"])

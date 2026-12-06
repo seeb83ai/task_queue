@@ -9,7 +9,7 @@ FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
 
 def worktree(cfg, pr):
     repo = config.repos(cfg)[pr["repo"]]
-    return git.worktree(repo["path"], config.worktrees(cfg) / pr["repo"] / pr["branch"],
+    return git.worktree(repo["path"], config.worktree(cfg, pr["branch"], pr["repo"]),
                         ref=f"origin/{pr['branch']}", branch=pr["branch"], fresh=False)
 
 
@@ -35,7 +35,7 @@ def start_fix(db, cfg, pr, role, prompt_values):
     store.update_run(db, run_id, model=model)
     try:
         sid = agents.start(
-            cfg, cwd=wt, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],
+            cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],
             name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))

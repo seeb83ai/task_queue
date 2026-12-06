@@ -34,8 +34,8 @@ def test_plan_run_submits_plan(env, cfg, repo, fake_claude):
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
     assert call["argv"][-2] == "tq#1 plan · Rate limiting"
     assert call["env"]["TQ_RUN_ID"] == str(run["id"])
-    wt = env / "wt" / "api" / f"plan-{tid}"
-    assert call["cwd"] == str(wt)
+    wt = env / "wt" / f"plan-{tid}" / "api"
+    assert call["cwd"] == str(wt.parent)
     assert sh("rev-parse", "HEAD", cwd=wt) == sh("rev-parse", "origin/main", cwd=repo)
     assert "Rate limiting" in call["argv"][-1]
 
@@ -46,7 +46,7 @@ def test_plan_run_submits_plan(env, cfg, repo, fake_claude):
 
     plan_step.tick(db, cfg)   # cleanup: session stopped, worktree removed
     assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
-    assert not wt.exists()
+    assert not wt.parent.exists()
 
 
 def test_limit(env, cfg, fake_claude):

@@ -7,7 +7,7 @@ from tq.steps import watch
 from conftest import git as sh
 
 BRANCH = "tq/t1-fix"
-COMMIT_FIX = 'echo fixed > fix.txt && git add fix.txt && git commit -qm fix && tq done'
+COMMIT_FIX = 'cd api && echo fixed > fix.txt && git add fix.txt && git commit -qm fix && tq done'
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def setup(env, cfg, repo):
     cfg["workflow"] = {"fix_rounds_per_pr": 2}
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="Fix", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n## PR api\nP\n")
-    wt = git.worktree(repo, env / "wt" / "api" / BRANCH, ref="origin/main", branch=BRANCH)
+    wt = git.worktree(repo, env / "wt" / BRANCH / "api", ref="origin/main", branch=BRANCH)
     sh("commit", "--allow-empty", "-qm", "work", cwd=wt)
     git.push(repo, wt, BRANCH)
     fake = Fake("fake", cfg["instances"]["fake"])
@@ -43,7 +43,7 @@ def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
     [run] = store.running_runs(db)
     assert (run["role"], run["pr_id"]) == ("fix_ci", pr)
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
-    assert call["cwd"] == str(wt) and "AssertionError: boom" in call["argv"][-1]
+    assert call["cwd"] == str(wt.parent) and "AssertionError: boom" in call["argv"][-1]
 
     watch.tick(db, cfg)                      # still running: no second agent
     assert len([c for c in fake_claude.calls() if "--bg" in c["argv"]]) == 1

@@ -17,6 +17,7 @@ $worktrees
 $checks
 
 # How to work
+- Your session starts in a folder that contains the worktrees: `cd` into a worktree before you run git or tests.
 - Work test-first: write a failing test, make it pass, refactor.
 - Work only in the worktrees above. Commit your work in each worktree. Never push: the service pushes and opens the PRs.
 - Run the checks yourself before you finish.

@@ -23,7 +23,7 @@ def task_prs(db, task_id):
 def worktrees(cfg, task, prs):
     """Branch name and {repo: worktree path} of a task."""
     name = branch(cfg, task)
-    return name, {pr["repo"]: config.worktrees(cfg) / pr["repo"] / name for pr in prs}
+    return name, {pr["repo"]: config.worktree(cfg, name, pr["repo"]) for pr in prs}
 
 
 def plan_of(task):
@@ -44,10 +44,9 @@ def start(db, cfg, task, run_id):
     model = next((p["model"] for p in plan_of(task).prs if p.get("model")), model)
     store.update_run(db, run_id, model=model)
     checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
-    first, *rest = paths.values()
     return agents.start(
-        cfg, cwd=first, run_id=run_id, db=db_file(db), config=config.path(),
-        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort, add_dirs=rest,
+        cfg, cwd=config.session_dir(cfg, name), run_id=run_id, db=db_file(db), config=config.path(),
+        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
         prompt=render("implement", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none)",
                       plan=task["plan_md"] or task["body"], notes=notes(db, task["id"]), checks=checks,
                       worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
@@ -102,7 +101,7 @@ def finish(db, cfg, run):
         return
     store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
     model, effort = config.model(cfg, "implement")
-    agents.start(cfg, cwd=next(iter(worktrees(cfg, task, prs)[1].values())), run_id=run["id"], db=db_file(db),
+    agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, prs)[0]), run_id=run["id"], db=db_file(db),
                  config=config.path(), name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model,
                  effort=effort, resume=run["session_id"],
                  prompt=f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")

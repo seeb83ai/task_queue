@@ -9,7 +9,7 @@ case "$FAKE_PROMPT" in
     printf -- '---\nprs:\n  - {key: api, repo: api}\n---\n## Spec\nAdd ok.txt\n## PR api\nCreate ok.txt\n' > TQ_PLAN.md
     tq note "decided: plain text file"
     tq plan submit TQ_PLAN.md ;;
-  *) echo ok > ok.txt && git add ok.txt && git commit -qm "add ok" && tq done ;;
+  *) cd api && echo ok > ok.txt && git add ok.txt && git commit -qm "add ok" && tq done ;;
 esac
 '''
 

@@ -75,7 +75,7 @@ def test_description_change_while_planning_resumes_session(setup, fake_claude):
     db, cfg, tracker, tickets = setup
     tid, ref = imported(db, tracker, "Planning", state="planning")
     db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'plan', 'p1', 'x')", (tid,))
-    (tickets.parent / "wt" / "api" / f"plan-{tid}").mkdir(parents=True)   # the session worktree
+    (tickets.parent / "wt" / f"plan-{tid}" / "api").mkdir(parents=True)   # the session worktree
     fake_claude.behave("true")
     edit(tickets / "planning.md", "Original body", "Changed body")
     sync.tick(db, cfg)

@@ -15,7 +15,7 @@ Add ok.txt.
 ## PR api
 Create ok.txt.
 """
-COMMIT_OK = 'echo ok > ok.txt && git add ok.txt && git commit -qm "add ok" && tq done'
+COMMIT_OK = 'cd api && echo ok > ok.txt && git add ok.txt && git commit -qm "add ok" && tq done'
 
 
 @pytest.fixture
@@ -37,9 +37,9 @@ def test_claim_starts_agent_on_branch_worktree(env, setup, fake_claude):
     task = store.get_task(db, tid)
     assert task["state"] == "implementing"
     assert fake.fetch(task["ext_ref"]).status == "in_progress"
-    wt = env / "wt" / "api" / "tq" / "add-ok-file-add-ok-file"
+    wt = env / "wt" / "tq" / "add-ok-file-add-ok-file" / "api"
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
-    assert call["cwd"] == str(wt)
+    assert call["cwd"] == str(wt.parent)
     assert sh("rev-parse", "--abbrev-ref", "HEAD", cwd=wt) == "tq/add-ok-file-add-ok-file"
     assert "Create ok.txt." in call["argv"][-1]
 
@@ -61,12 +61,12 @@ def test_green_checks_push_and_open_draft_pr(env, setup, fake_claude, repo):
     assert sh("ls-remote", "origin", "tq/add-ok-file-add-ok-file", cwd=repo)       # pushed
     assert fake.fetch(task["ext_ref"]).status == "in_review"
     assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
-    assert (env / "wt" / "api" / "tq" / "add-ok-file-add-ok-file").exists()          # kept for step 4
+    assert (env / "wt" / "tq" / "add-ok-file-add-ok-file" / "api").exists()          # kept for step 4
 
 
 def test_red_checks_resume_then_needs_user(env, setup, fake_claude):
     db, cfg, tid, fake = setup
-    fake_claude.behave('git commit -q --allow-empty -m wip && tq done')        # never creates ok.txt
+    fake_claude.behave('cd api && git commit -q --allow-empty -m wip && tq done')        # never creates ok.txt
     implement.tick(db, cfg)
     for _ in range(3):
         fake_claude.wait_idle()

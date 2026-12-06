@@ -1,4 +1,6 @@
 """Step 2: plan `new` tasks with a (possibly interactive) background agent."""
+import shutil
+
 from tq import actions, agents, config, git, store
 from tq.steps.common import db_file, may_start, notes, render, watch
 MODE_RULES = {
@@ -8,8 +10,12 @@ MODE_RULES = {
 
 
 
+def session(task_id):
+    return f"plan-{task_id}"
+
+
 def worktree_path(cfg, repo_name, task_id):
-    return config.worktrees(cfg) / repo_name / f"plan-{task_id}"
+    return config.worktree(cfg, session(task_id), repo_name)
 
 
 def task_repos(cfg, task):
@@ -36,10 +42,11 @@ def start(db, cfg, task, run_id):
                                     ref=f"origin/{r.get('default_branch', 'main')}")) for r in repos]
     model, effort = config.model(cfg, "plan")
     store.update_run(db, run_id, model=model)
+    cwd = config.session_dir(cfg, session(task["id"]))
     return agents.start(
-        cfg, cwd=wts[0][1], run_id=run_id, db=db_file(db), config=config.path(),
+        cfg, cwd=cwd, run_id=run_id, db=db_file(db), config=config.path(),
         name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort,
-        add_dirs=[p for _, p in wts[1:]], prompt=prompt(db, task, wts, wts[0][1] / "TQ_PLAN.md"))
+        prompt=prompt(db, task, wts, cwd / "TQ_PLAN.md"))
 
 
 
@@ -54,6 +61,7 @@ def cleanup(db, cfg):
                 if run["session_id"]:
                     agents.stop(run["session_id"])
                 git.remove(repo["path"], path)
+        shutil.rmtree(config.session_dir(cfg, session(task["id"])), ignore_errors=True)
 
 
 def plan_without_agent(db, cfg):
@@ -107,7 +115,7 @@ def tick(db, cfg):
 def resume(db, cfg, run, message):
     """Send a message to a running plan session (e.g. the ticket changed)."""
     task = store.get_task(db, run["task_id"])
-    cwd = worktree_path(cfg, task_repos(cfg, task)[0]["name"], task["id"])
+    cwd = config.session_dir(cfg, session(task["id"]))
     model, effort = config.model(cfg, "plan")
     agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
                  name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)
