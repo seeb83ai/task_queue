@@ -56,3 +56,22 @@ def test_plan_submit_validation(env, cfg, capsys, monkeypatch):
     good = env / "good.md"; good.write_text("---\nprs: [{key: a, repo: api}]\n---\n## Spec\n## PR a\n")
     assert cli.main(["plan", "submit", str(good)]) == 0
     assert store.get_task(db, tid)["state"] == "planned"
+
+
+def test_repo_add_writes_repos_file(env, cfg, repo, capsys):
+    import yaml
+    from conftest import git as sh
+    cfg["repos"] = []
+    cfg["instances"]["github"]["url"] = "https://api.github.com"
+    (env / "config.yaml").write_text(yaml.safe_dump(cfg))
+    sh("remote", "set-url", "origin", "git@github.com:acme/api.git", cwd=repo)
+    sh("update-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
+    sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
+    assert cli.main(["repo", "add", str(repo)]) == 0
+    [entry] = yaml.safe_load((env / "repos.yaml").read_text())
+    assert entry == {"name": "api", "path": str(repo), "instance": "github", "project": "acme/api",
+                     "default_branch": "main"}
+    assert cli.main(["repo", "add", str(repo)]) == 1      # already added
+    capsys.readouterr()
+    cli.main(["repo", "list"])
+    assert "api" in capsys.readouterr().out

@@ -1,8 +1,14 @@
 """Platform registry: config `type` -> class. A platform implements Tracker and/or Vcs (SPEC §7)."""
+import re
+
+from tq.platforms import github
 from tq.platforms.fake import Fake
 from tq.platforms.files import Files
 
-REGISTRY = {"files": Files, "fake": Fake}
+REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub}
+WEB_HOST = {"github": github.web_host}
+ISSUE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?issues/(\d+)$")
+PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
 
 
 class PlatformError(RuntimeError):
@@ -13,7 +19,8 @@ def get(cfg, name):
     inst = (cfg.get("instances") or {}).get(name)
     if not inst or inst.get("type") not in REGISTRY:
         raise PlatformError(f"instance {name!r} is not configured or has an unsupported type")
-    return REGISTRY[inst["type"]](name, inst)
+    projects = [r.get("project", r["name"]) for r in cfg.get("repos") or [] if r.get("instance") == name]
+    return REGISTRY[inst["type"]](name, {"projects": projects, **inst})
 
 
 def instance_of_type(cfg, type_):
@@ -27,3 +34,39 @@ def instance_for_repo(cfg, repo_name):
     """Tracker instance for tickets of a repo: its own instance, else the files instance."""
     repo = next((r for r in cfg.get("repos") or [] if r["name"] == repo_name), None)
     return (repo or {}).get("instance") or instance_of_type(cfg, "files")
+
+
+def project_of(cfg, repo_name):
+    repo = next((r for r in cfg.get("repos") or [] if r["name"] == repo_name), {})
+    return repo.get("project", repo_name)
+
+
+def _by_host(cfg, host):
+    for name, inst in (cfg.get("instances") or {}).items():
+        if inst.get("type") in WEB_HOST and WEB_HOST[inst["type"]](inst) == host:
+            return name
+    return None
+
+
+def resolve(cfg, text):
+    """Ticket reference -> (instance, ref), or None if the text is an idea."""
+    text = text.strip()
+    if re.fullmatch(r"file:[\w.-]+", text):
+        return instance_of_type(cfg, "files"), text
+    if m := ISSUE_URL.match(text):
+        inst = _by_host(cfg, m[1])
+        return (inst, f"{m[2]}#{m[3]}") if inst else None
+    if m := PROJECT_REF.match(text):
+        repo = next((r for r in cfg.get("repos") or [] if r.get("project") == m[1] and r.get("instance")), None)
+        inst = repo["instance"] if repo else next(
+            (n for n, i in (cfg.get("instances") or {}).items() if i.get("type") in WEB_HOST), None)
+        return (inst, text) if inst else None
+    return None
+
+
+def match_remote(cfg, remote):
+    """git remote URL -> (instance or None, project)."""
+    m = re.match(r"^(?:[\w-]+@([^:]+):|\w+://(?:[^@/]+@)?([^/]+)/)(.+?)(?:\.git)?/?$", remote.strip())
+    if not m:
+        return None, None
+    return _by_host(cfg, m[1] or m[2]), m[3]

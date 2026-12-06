@@ -1,6 +1,6 @@
 ---
 title: "GitHub platform: issues and pull requests"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [06-implement-step]
@@ -14,11 +14,11 @@ blocked_by: [06-implement-step]
 
 ## Acceptance criteria
 
-- [ ] `tq add owner/repo#42` and a GitHub issue URL import the issue
-- [ ] Tracker events map to labels / close per config; failures go to `tasks.error` and do not stop work
-- [ ] `open_pr`, `status`, `mark_ready`, `ci_log`, `reply`, `merge` work against `respx` fixtures
-- [ ] `tq repo add <path>` writes the repo entry (instance by remote host, project, default branch)
-- [ ] Live smoke test (`-m live`) is written but skipped by default
+- [x] `tq add owner/repo#42` and a GitHub issue URL import the issue
+- [x] Tracker events map to labels / close per config; failures go to `tasks.error` and do not stop work
+- [x] `open_pr`, `status`, `mark_ready`, `ci_log`, `reply`, `merge` work against `respx` fixtures
+- [x] `tq repo add <path>` writes the repo entry (instance by remote host, project, default branch)
+- [x] Live smoke test (`-m live`) is written but skipped by default
 
 ## Blocked by
 

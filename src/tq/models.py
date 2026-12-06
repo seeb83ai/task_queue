@@ -23,3 +23,27 @@ class Ticket:
     def content_hash(self):
         data = [self.title, self.body, self.status, self.assignee, self.parent, sorted(self.blocked_by), self.closed]
         return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:16]
+
+
+@dataclass
+class Comment:
+    id: str                 # platform-prefixed, e.g. "i:12" (issue comment) or "r:34" (review comment)
+    author: str
+    is_bot: bool
+    body: str
+    created_at: str
+    path: str | None = None
+    line: int | None = None
+
+
+@dataclass
+class PRStatus:
+    state: str              # open | merged | closed
+    draft: bool
+    ci: str                 # none | pending | green | red
+    approvals: int = 0
+    changes_requested: bool = False
+    open_threads: int = 0
+    behind: bool = False
+    conflict: bool = False
+    new_comments: list = field(default_factory=list)

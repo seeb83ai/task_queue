@@ -28,6 +28,9 @@ def parser():
     sub.add_parser("done", help="agent: the current run finished its job")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
     pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
+    rp = sub.add_parser("repo", help="manage repos").add_subparsers(dest="repo_cmd", required=True)
+    rp.add_parser("add", help="add a local clone").add_argument("path")
+    rp.add_parser("list")
     ls = sub.add_parser("list")
     ls.add_argument("--state")
     ls.add_argument("--json", action="store_true")
@@ -75,6 +78,14 @@ def command(db, cfg, args):
     if args.cmd == "add":
         print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
                           repo=args.repo, cfg=cfg))
+    elif args.cmd == "repo" and args.repo_cmd == "add":
+        entry = actions.repo_add(cfg, args.path)
+        print(f"added {entry['name']}: instance={entry['instance']} project={entry['project']} "
+              f"default_branch={entry['default_branch']}" + ("" if entry["instance"] else
+              "\nwarning: no instance matches the remote host; set `instance` in repos.yaml"))
+    elif args.cmd == "repo":
+        for r in cfg.get("repos") or []:
+            print(f"{r['name']:<20} {r.get('instance') or '-':<12} {r.get('project') or '-':<30} {r['path']}")
     elif args.cmd == "done":
         actions.done(db)
     elif args.cmd == "note":

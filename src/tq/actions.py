@@ -23,9 +23,8 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
         run_id = os.environ.get("TQ_RUN_ID")
         source = f"agent:{run_id}" if run_id else "user"
     state = "proposed" if proposed else "new"
-    if text.startswith("file:") and "\n" not in text:
-        return import_ticket(db, cfg or {}, platforms.instance_of_type(cfg or {}, "files"), text,
-                             source=source, state=state, repo=repo)
+    if "\n" not in text and (found := platforms.resolve(cfg or {}, text)):
+        return import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo)
     title = text.splitlines()[0][:120]
     if proposed:
         open_states = tuple(set(store.STATES) - store.TERMINAL)
@@ -105,9 +104,10 @@ def approve(db, cfg, task_id):
     instance = task["instance"] or platforms.instance_for_repo(cfg, first_repo)
     tracker = platforms.get(cfg, instance)
     # ponytail: tracker calls are not transactional; a failure midway may leave tickets behind on retry
-    ref = task["ext_ref"] or tracker.create(task["title"], task["body"], parent=None)
+    project = platforms.project_of(cfg, first_repo)
+    ref = task["ext_ref"] or tracker.create(task["title"], task["body"], parent=None, project=project)
     tracker.comment(ref, "Plan approved:\n\n" + task["plan_md"])
-    sub_refs = {s["key"]: tracker.create(s["title"], p.sections[f"Subtask {s['key']}"], parent=ref)
+    sub_refs = {s["key"]: tracker.create(s["title"], p.sections[f"Subtask {s['key']}"], parent=ref, project=project)
                 for s in p.subtasks}
 
     db.execute("BEGIN IMMEDIATE")
@@ -171,3 +171,25 @@ def act(db, cfg, task_id, action, **params):
             replan(db, task_id, params.get("reason"))
     except (store.InvalidTransition, plan.PlanError, platforms.PlatformError) as e:
         raise Invalid(str(e)) from e
+
+
+def repo_add(cfg, path):
+    """Detect instance, project and default branch of a local clone; append it to repos.yaml."""
+    from pathlib import Path
+
+    from tq import git
+    path = Path(path).expanduser().resolve()
+    try:
+        remote = git.run("remote", "get-url", "origin", cwd=path)
+        head = git.run("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=path)
+    except (git.GitError, FileNotFoundError, NotADirectoryError) as e:
+        raise Invalid(f"{path}: not a git clone with origin/HEAD ({e}); try `git remote set-head origin -a`") from e
+    if any(r["name"] == path.name or str(Path(r["path"]).expanduser()) == str(path) for r in cfg.get("repos") or []):
+        raise Invalid(f"repo {path.name} is already configured")
+    instance, project = platforms.match_remote(cfg, remote)
+    entry = {"name": path.name, "path": str(path), "instance": instance, "project": project,
+             "default_branch": head.removeprefix("origin/")}
+    entries = (yaml.safe_load(config.repos_file().read_text()) or []) if config.repos_file().exists() else []
+    config.repos_file().parent.mkdir(parents=True, exist_ok=True)
+    config.repos_file().write_text(yaml.safe_dump(entries + [entry], sort_keys=False))
+    return entry

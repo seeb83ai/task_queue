@@ -43,7 +43,7 @@ class Files:
     def search(self):
         return [f"file:{p.stem}" for p in sorted(self.dir.glob("*.md")) if self._read(p)[0].get("status", "new") == "new"]
 
-    def create(self, title, body, parent=None):
+    def create(self, title, body, parent=None, project=None):
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "ticket"
         name, i = slug, 1
         while (self.dir / f"{name}.md").exists():

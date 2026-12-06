@@ -12,9 +12,17 @@ def path():
     return Path(os.environ.get("TQ_CONFIG", "~/.config/tq/config.yaml")).expanduser()
 
 
+def repos_file():
+    """Repos added with `tq repo add` live here, so the hand-written config keeps its comments."""
+    return path().parent / "repos.yaml"
+
+
 def load():
     p = path()
-    return yaml.safe_load(p.read_text()) if p.exists() else yaml.safe_load(EXAMPLE.read_text())
+    cfg = yaml.safe_load(p.read_text() if p.exists() else EXAMPLE.read_text()) or {}
+    added = yaml.safe_load(repos_file().read_text()) if repos_file().exists() else []
+    cfg["repos"] = (cfg.get("repos") or []) + (added or [])
+    return cfg
 
 
 def db_path(cfg):
