@@ -1,0 +1,117 @@
+"""Step 4: poll tracked PRs; mark ready, start fix agents, track mergeability. Only PRs from the prs table."""
+from tq import agents, config, git, platforms, store
+from tq.plan import PlanError, split
+from tq.steps.common import db_file, notes, render, watch
+
+ACTIVE = ("draft", "ready", "mergeable")
+FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
+
+
+def worktree(cfg, pr):
+    repo = config.repos(cfg)[pr["repo"]]
+    return git.worktree(repo["path"], config.worktrees(cfg) / pr["repo"] / pr["branch"],
+                        ref=f"origin/{pr['branch']}", branch=pr["branch"], fresh=False)
+
+
+def section(task, key):
+    try:
+        sections = split(task["plan_md"]).sections
+    except PlanError:
+        return task["body"]
+    return sections.get(f"PR {key}") or next((v for k, v in sections.items() if k.startswith("Subtask ")), task["body"])
+
+
+def start_fix(db, cfg, pr, role, prompt_values):
+    """One fix agent per PR. Resumes the implement session when no other run of the task uses it."""
+    task = store.get_task(db, pr["task_id"])
+    run_id = store.start_pr_run(db, task["id"], pr["id"], role)
+    if run_id is None:
+        return
+    busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
+    impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
+                         ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
+    wt = worktree(cfg, pr)
+    model, effort = config.model(cfg, role)
+    try:
+        sid = agents.start(
+            cfg, cwd=wt, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],
+            name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
+            prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
+                          worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
+        store.update_run(db, run_id, session_id=sid)
+    except (agents.AgentError, git.GitError) as e:
+        store.update_run(db, run_id, result="failed")
+        store.update_task(db, task["id"], attention=str(e)[:500])
+
+
+def finish_fix(db, cfg, run):
+    """The fix agent called `tq done`: push and count the round."""
+    pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
+    repo = config.repos(cfg)[pr["repo"]]
+    git.push(repo["path"], worktree(cfg, pr), pr["branch"], force=run["role"] == "fix_rebase")
+    db.execute("UPDATE prs SET fix_rounds=fix_rounds+1 WHERE id=?", (pr["id"],))
+    store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
+    agents.stop(run["session_id"])
+
+
+def poll(db, cfg, pr):
+    repo = config.repos(cfg)[pr["repo"]]
+    inst = cfg["instances"][repo["instance"]]
+    vcs = platforms.get(cfg, repo["instance"])
+    project = repo.get("project", pr["repo"])
+    st = vcs.status(project, pr["number"], pr["last_seen_comment"])
+    db.execute("UPDATE prs SET ci=?, review=? WHERE id=?",
+               (st.ci, f"{st.approvals} approvals, {st.open_threads} open threads", pr["id"]))
+    if st.state in ("merged", "closed"):
+        db.execute("UPDATE prs SET state=? WHERE id=?", (st.state, pr["id"]))
+        return
+    if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr["id"],)).fetchone():
+        return                                          # one fix at a time; new events wait for the next round
+    max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
+    if st.ci == "red":
+        if pr["fix_rounds"] >= max_rounds:
+            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, CI still red")
+        elif free_review_slots(db, cfg) > 0:
+            start_fix(db, cfg, pr, "fix_ci", {"log": vcs.ci_log(project, pr["number"])})
+        return
+    if st.ci == "green" and st.draft:
+        vcs.mark_ready(project, pr["number"])
+        db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))
+        return
+    mergeable = (st.ci in ("green", "none") and not st.draft and st.approvals >= inst.get("required_approvals", 1)
+                 and not st.changes_requested and st.open_threads == 0)
+    db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable else "ready", pr["id"]))
+
+
+def free_review_slots(db, cfg):
+    running = sum(len(store.running_runs(db, r)) for r in FIX_ROLES)
+    return cfg.get("limits", {}).get("review", 3) - running
+
+
+def update_task_states(db):
+    for task in db.execute("SELECT id, state FROM tasks WHERE state IN ('in_review','mergeable')").fetchall():
+        states = {r[0] for r in db.execute("SELECT state FROM prs WHERE task_id=? AND state!='closed'", (task[0],))}
+        all_mergeable = bool(states) and states <= {"mergeable", "merged"} and states != {"merged"}
+        if task[1] == "in_review" and all_mergeable:
+            store.transition(db, task[0], "mergeable")
+        elif task[1] == "mergeable" and not all_mergeable and states != {"merged"}:
+            store.transition(db, task[0], "in_review")
+
+
+def runs_tick(db, cfg):
+    """Fast part: watch fix sessions and push finished fixes."""
+    running = [r for role in FIX_ROLES for r in store.running_runs(db, role)]
+    sessions = agents.list_sessions() if running else {}
+    for run in running:
+        if run["session_id"]:
+            watch(db, run, agents.status(run["session_id"], sessions))
+    for run in db.execute(f"SELECT * FROM runs WHERE result='done' AND role IN {FIX_ROLES}").fetchall():
+        finish_fix(db, cfg, dict(run))
+
+
+def tick(db, cfg):
+    """Slow part (poll_interval_s): poll every tracked PR."""
+    runs_tick(db, cfg)
+    for pr in db.execute(f"SELECT * FROM prs WHERE state IN {ACTIVE} AND number IS NOT NULL ORDER BY id").fetchall():
+        poll(db, cfg, dict(pr))
+    update_task_states(db)

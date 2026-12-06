@@ -1,6 +1,6 @@
 ---
 title: "Watch step: CI status and CI fix agent"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [07-github-platform]
@@ -14,11 +14,11 @@ The watch loop polls every PR in the `prs` table. Green CI on a draft marks it r
 
 ## Acceptance criteria
 
-- [ ] Only PRs from the `prs` table are polled
-- [ ] Draft + CI green → `mark_ready`, PR state `ready`
-- [ ] CI red → one `fix_ci` run per PR (resume implement session if available, otherwise fresh), up to `limits.review`
-- [ ] After the fix agent's `tq done` the service pushes; `fix_rounds_per_pr` exceeded → `needs_user`
-- [ ] Approved + CI green + no open threads → PR `mergeable`; all PRs mergeable → task `mergeable`
+- [x] Only PRs from the `prs` table are polled
+- [x] Draft + CI green → `mark_ready`, PR state `ready`
+- [x] CI red → one `fix_ci` run per PR (resume implement session if available, otherwise fresh), up to `limits.review`
+- [x] After the fix agent's `tq done` the service pushes; `fix_rounds_per_pr` exceeded → `needs_user`
+- [x] Approved + CI green + no open threads → PR `mergeable`; all PRs mergeable → task `mergeable`
 
 ## Blocked by
 

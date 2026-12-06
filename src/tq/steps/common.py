@@ -21,8 +21,9 @@ def notes(db, task_id):
     return "\n".join(f"- {r[0]}" for r in rows) or "(none)"
 
 
-def watch(db, run, session, *, back_state):
-    """React to the session state of a running run. Exited without `tq done` -> retry once, then needs_user."""
+def watch(db, run, session, *, back_state=None):
+    """React to the session state of a running run. Exited without `tq done` -> retry once, then needs_user.
+    back_state=None (PR fix runs) leaves the task state alone."""
     task = store.get_task(db, run["task_id"])
     if session == "running":
         if (task["attention"] or "").startswith(WAITING):
@@ -31,7 +32,8 @@ def watch(db, run, session, *, back_state):
         store.update_task(db, task["id"], attention=WAITING + run["session_id"])
     else:
         store.update_run(db, run["id"], result="failed")
-        store.transition(db, task["id"], back_state)
+        if back_state:
+            store.transition(db, task["id"], back_state)
         failures = db.execute("SELECT COUNT(*) FROM runs WHERE task_id=? AND role=? AND result='failed'",
                               (task["id"], run["role"])).fetchone()[0]
         store.update_task(db, task["id"], attention=f"{run['role']} failed {failures}x; check `claude agents`"

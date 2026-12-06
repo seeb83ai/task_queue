@@ -160,6 +160,22 @@ def claim(db, task_id, *, from_state, to_state, role, pr_id=None):
         raise
 
 
+def start_pr_run(db, task_id, pr_id, role):
+    """Atomically create a run for a PR unless one is already running for it. Returns run id or None."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr_id,)).fetchone():
+            db.execute("ROLLBACK")
+            return None
+        run_id = db.execute("INSERT INTO runs (task_id, pr_id, role, started_at) VALUES (?,?,?,?)",
+                            (task_id, pr_id, role, now())).lastrowid
+        db.execute("COMMIT")
+        return run_id
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+
+
 def get_run(db, run_id):
     row = db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
     return dict(row) if row else None

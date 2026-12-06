@@ -85,6 +85,7 @@ CREATE TABLE runs (
   session_id TEXT,
   started_at TEXT NOT NULL, ended_at TEXT,
   result TEXT NOT NULL DEFAULT 'running' CHECK (result IN ('running','done','failed','rate_limited','stopped')),
+                                           -- done = agent reported, service still has to act; stopped = handled by the service
   attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE notes (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),

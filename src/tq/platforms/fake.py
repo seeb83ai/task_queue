@@ -1,6 +1,7 @@
 """Fake platform for tests and demos: files tracker + a VCS that records PRs in a JSON file."""
 import json
 
+from tq.models import Comment, PRStatus
 from tq.platforms.files import Files
 
 
@@ -24,3 +25,35 @@ class Fake(Files):
                     "body": body, "draft": draft, "url": url, "state": "open"})
         self._save(prs)
         return number, url
+
+    def set_pr(self, number, **fields):
+        prs = self.prs()
+        prs[number - 1].update(fields)
+        self._save(prs)
+
+    def _pr(self, number):
+        return self.prs()[number - 1]
+
+    def status(self, project, number, since):
+        p = self._pr(number)
+        comments = [Comment(**c) for c in p.get("comments", []) if not since or c["created_at"] > since]
+        return PRStatus(state=p.get("state", "open"), draft=p["draft"], ci=p.get("ci", "none"),
+                        approvals=p.get("approvals", 0), changes_requested=p.get("changes_requested", False),
+                        open_threads=p.get("open_threads", 0), behind=p.get("behind", False),
+                        conflict=p.get("conflict", False), new_comments=comments)
+
+    def ci_log(self, project, number, max_lines=200):
+        return "\n".join(self._pr(number).get("log", "").splitlines()[-max_lines:])
+
+    def mark_ready(self, project, number):
+        self.set_pr(number, draft=False)
+
+    def reply(self, project, number, comment_id, text):
+        p = self._pr(number)
+        replies = p.get("replies", []) + [{"to": comment_id, "text": text}]
+        self.set_pr(number, replies=replies)
+        return f"i:reply-{number}-{len(replies)}"
+
+    def merge(self, project, number, method, native):
+        self.set_pr(number, merge_requested={"method": method, "native": native},
+                    **({} if native else {"state": "merged"}))

@@ -1,22 +1,34 @@
-"""`tq serve`: run every step's tick in a loop. Agents run as `claude --bg` and survive restarts."""
+"""`tq serve`: run each step's tick at its interval. Agents run as `claude --bg` and survive restarts."""
 import logging
 import time
 import traceback
 
 from tq import store
-from tq.steps import implement, plan
+from tq.steps import implement, plan, watch
 
-# ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
-STEPS = [plan.tick, implement.tick]
 log = logging.getLogger("tq")
 
 
-def run(db_path, cfg, interval=5):
-    db = store.connect(db_path)
+def steps(cfg):
+    poll = cfg.get("service", {}).get("poll_interval_s", 60)
+    # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
+    return [("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
+            ("watch", watch.tick, poll)]
+
+
+def run_due(db, cfg, step_list, last, now):
+    for name, fn, interval in step_list:
+        if now - last.get(name, float("-inf")) < interval:
+            continue
+        last[name] = now
+        try:
+            fn(db, cfg)
+        except Exception:  # one failing step must not stop the others
+            log.error("step %s failed:\n%s", name, traceback.format_exc())
+
+
+def run(db_path, cfg):
+    db, last = store.connect(db_path), {}
     while True:
-        for step in STEPS:
-            try:
-                step(db, cfg)
-            except Exception:  # one failing step must not stop the others
-                log.error("step %s failed:\n%s", step.__module__, traceback.format_exc())
-        time.sleep(interval)
+        run_due(db, cfg, steps(cfg), last, time.monotonic())
+        time.sleep(1)
