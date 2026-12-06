@@ -1,0 +1,289 @@
+# tq – Specification
+
+Based on `CONCEPT.md` (the why and the behaviour). This document defines the **contracts**: layout, schema, states, CLI, agent interface, module interfaces, HTTP API, tests. Config reference: `config.example.yaml`.
+
+Development is TDD: every behaviour below starts with a failing test.
+
+## 1. Project layout
+
+```
+pyproject.toml                 # package "tq", console script "tq", Python >= 3.12
+src/tq/
+  cli.py                       # argparse, no logic
+  config.py                    # load + resolve (repo -> instance -> defaults)
+  models.py                    # dataclasses: Ticket, PR, PRStatus, Comment, Plan
+  store.py                     # SQLite: schema, migrations, state machine, claim, recovery
+  plan.py                      # plan file parse + validate
+  git.py                       # worktrees, push, rebase, per-repo lock
+  agents.py                    # the only code that calls `claude`
+  usage.py                     # usage() -> Usage | None
+  steps/{sync,plan,implement,watch,merge}.py
+  daemon.py                    # `tq serve`: asyncio loops + web server
+  web.py                       # HTTP API + static files
+  prompts/{plan,implement,fix_ci,fix_review,fix_rebase,repo_setup}.md
+  platforms/__init__.py        # REGISTRY = {"github": GitHub, ...}
+  platforms/{github,gitlab,jira,files,fake}.py
+  static/{index.html,dashboard.js}
+tests/{unit,integration,e2e}/  tests/js/  tests/bin/claude (fake claude)
+```
+
+Dependencies: `httpx`, `pyyaml`. Dev dependencies: `pytest`, `pytest-asyncio`, `respx`, `playwright`. The web server uses the stdlib (`http.server` in a thread) unless that proves too weak.
+
+## 2. Paths and environment
+
+| What | Default | Override |
+|---|---|---|
+| Config | `~/.config/tq/config.yaml` | `TQ_CONFIG` |
+| DB | `service.db` | `TQ_DB` |
+| Worktrees | `service.worktrees` | – |
+| Agent run id | – | `TQ_RUN_ID` (set by `agents` for every session) |
+
+## 3. Schema
+
+```sql
+CREATE TABLE tasks (
+  id INTEGER PRIMARY KEY,
+  parent_id INTEGER REFERENCES tasks(id),
+  kind TEXT NOT NULL CHECK (kind IN ('epic','task')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,                 -- 'user' | 'agent:<run_id>' | 'producer:<name>' | 'dependency:<task_id>'
+  instance TEXT,                        -- tracker instance; NULL = idea without ticket yet
+  ext_ref TEXT,                         -- e.g. 'PROJ-123', 'group/api#42'
+  repo TEXT,                            -- target repo hint for ideas / single-repo tickets
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P0','P1','P2','P3')),
+  state TEXT NOT NULL,
+  attention TEXT,                       -- NULL or needs_user reason
+  paused INTEGER NOT NULL DEFAULT 0,
+  plan_mode TEXT NOT NULL DEFAULT 'light' CHECK (plan_mode IN ('full','light','none')),
+  plan_md TEXT,
+  content_hash TEXT,
+  error TEXT,                           -- last non-fatal error (e.g. tracker event failed)
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE (instance, ext_ref)
+);
+CREATE TABLE deps (task_id INTEGER NOT NULL REFERENCES tasks(id), blocked_by_id INTEGER NOT NULL REFERENCES tasks(id),
+  PRIMARY KEY (task_id, blocked_by_id));
+CREATE TABLE prs (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  key TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT,
+  number INTEGER, url TEXT,
+  state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned','draft','ready','mergeable','merged','closed')),
+  ci TEXT, review TEXT,
+  depends_on TEXT NOT NULL DEFAULT '[]',   -- JSON list of sibling keys
+  last_seen_comment TEXT,                  -- cursor for new comments
+  fix_rounds INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (task_id, key)
+);
+CREATE TABLE runs (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  pr_id INTEGER REFERENCES prs(id),
+  role TEXT NOT NULL,                      -- plan | implement | fix_ci | fix_review | fix_rebase | repo_setup
+  session_id TEXT,
+  started_at TEXT NOT NULL, ended_at TEXT,
+  result TEXT NOT NULL DEFAULT 'running' CHECK (result IN ('running','done','failed','rate_limited','stopped')),
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE notes (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
+  run_id INTEGER REFERENCES runs(id), text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE posted_comments (instance TEXT NOT NULL, comment_id TEXT NOT NULL, PRIMARY KEY (instance, comment_id));
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- schema_version, global pause, rate-limit pause until
+```
+
+Rules:
+- `PRAGMA journal_mode=WAL; foreign_keys=ON; busy_timeout=5000`.
+- At most one run with `result='running'` per task (role implement/plan) and per PR (fix roles). `store.claim` enforces this inside `BEGIN IMMEDIATE`.
+- Migrations: a list of SQL scripts, numbered by `meta.schema_version`.
+
+## 4. State machine
+
+States: `proposed, rejected, new, planning, planned, approved, implementing, in_review, mergeable, done, cancelled, failed`.
+
+| From | To | Trigger |
+|---|---|---|
+| – | `proposed` | `tq add --proposed`, implicit dependency, agent proposal |
+| – | `new` | `tq add` (user), dashboard input, tracker import filter |
+| `proposed` | `new` / `rejected` | `tq accept` / `tq reject` |
+| `new` | `planning` | plan step claims (`plan_mode` full/light) |
+| `new` | `planned` | plan step builds the plan itself (`plan_mode` none) |
+| `planning` | `planned` | `tq plan submit` with a valid plan |
+| `planned` | `approved` | `tq approve`, or `auto_approve_plans` |
+| `planned` | `new` | `tq replan [--reason]` (the reason becomes a note) |
+| `approved` | `implementing` | implement step claims (not blocked, not paused) |
+| `implementing` | `in_review` | checks green, all PRs pushed and opened |
+| `in_review` | `mergeable` | every PR of the task is `mergeable` or `merged` |
+| `in_review`/`mergeable` | `done` | every PR `merged` and every subtask `done` |
+| any non-terminal | `cancelled` | `tq cancel`, ticket closed/reassigned |
+| any non-terminal | `failed` | unrecoverable error (reason in `error`) |
+
+- `store.transition(task, to)` raises an error on any transition that is not in the table. This table is the unit test.
+- **blocked** is derived: there is a dep whose `blocked_by` task is not `done`. Implement does not claim a blocked task, and merge does not merge one.
+- **attention** is set and cleared independently of `state`. While `attention` is set, no step claims the task.
+- **epic** state is derived: `done` if all children are done, `cancelled` if all are cancelled, otherwise the lowest child state in lifecycle order.
+- Tracker events are emitted on: `new` (import), `implementing` → `in_progress`, `in_review`, blocked flag set → `blocked`, `done`. If emit fails, the error goes into `tasks.error` and the transition still happens.
+
+## 5. Plan file
+
+```markdown
+---
+prs:                                  # PRs of this task (may be empty if only subtasks)
+  - key: api                          # [a-z0-9-]+, unique in the task
+    repo: api                         # must exist in config.repos
+    model: sonnet                     # optional, overrides models.implement
+    depends_on: []                    # keys of PRs in this task; merge order only
+subtasks:                             # optional
+  - key: rl-config
+    title: Migrate rate-limit config
+    blocked_by: []                    # sibling subtask keys or ext refs ("PROJ-99")
+    prs: [{ key: api, repo: api }]
+---
+## Spec
+...
+## PR api
+...
+## Subtask rl-config
+...
+```
+
+Validation in `plan.parse(text, repos) -> Plan`: YAML frontmatter, unique keys, known repos, `depends_on` and `blocked_by` resolve, no cycles, and there is a `## PR <key>` section for each PR and a `## Subtask <key>` section for each subtask. On an error it raises `PlanError` with all problems listed, so the agent can fix them in one go.
+
+On approve (`steps/plan.approve`): create the ticket for an idea that has no ticket (tracker of the first PR's repo instance), create the subtask tickets, insert the `prs` and `deps` rows, set the subtasks to `approved` (each gets its own section as its `plan_md`), and comment the plan on the ticket.
+
+`plan_mode: none`: the service builds `prs: [{key: main, repo: <task.repo>}]` and the body as `## Spec` / `## PR main`.
+
+## 6. CLI
+
+User commands:
+```
+tq init                                   # write config from example if missing, create DB
+tq serve                                  # daemon
+tq add <text|ref|url> [--repo R] [--priority P] [--plan full|light|none] [--parent ID]
+                      [--proposed --source S]
+tq list [--state S] [--json]
+tq show <id> [--json]
+tq accept|reject|approve|retry|cancel <id>
+tq replan <id> [--reason TEXT]
+tq priority <id> <P0..P3>
+tq pause [<id>] | tq resume [<id>]        # without id: global
+tq repo add <path> | tq repo list
+tq install-service                        # writes systemd user unit, prints enable commands
+```
+
+Agent commands (`TQ_RUN_ID` identifies the run, the task and the PR, so no ids are needed):
+```
+tq plan submit <file>                     # validate + store, planning -> planned; prints errors, exit 1
+tq done                                   # run finished its job
+tq note <text>                            # note on the run's task
+tq pr reply <comment_id> <text>           # step 4: queue reply, service posts it
+tq add <text> --proposed                  # source = agent:<run_id> automatically
+```
+
+Ref formats for `tq add`: `PROJ-123` (Jira, the project key must be configured), `owner/repo#42` (GitHub/GitLab, the instance comes from `config.repos` or `--repo`), a full issue URL (instance matched by host), `file:<name>`. Anything else is free text, so an idea. Exit codes: 0 ok, 1 validation error, 2 not found.
+
+## 7. Module interfaces
+
+```python
+# models.py
+@dataclass class Ticket:  ref: str; instance: str; title: str; body: str; status: str
+                          priority: str | None; assignee: str | None; url: str
+                          parent: str | None; children: list[str]; blocked_by: list[str]
+                          closed: bool; content_hash: str
+@dataclass class Comment: id: str; author: str; is_bot: bool; body: str; path: str | None; line: int | None
+@dataclass class PRStatus: state: Literal["open","merged","closed"]; draft: bool
+                          ci: Literal["none","pending","green","red"]; approvals: int
+                          changes_requested: bool; open_threads: int; behind: bool; conflict: bool
+                          new_comments: list[Comment]
+
+# platforms: Tracker (GitHub, GitLab, Jira, Files, Fake)
+class Tracker(Protocol):
+    def fetch(self, ref: str) -> Ticket
+    def search(self) -> list[str]                       # configured import filter
+    def create(self, title: str, body: str, parent: str | None) -> str
+    def comment(self, ref: str, text: str) -> None
+    def emit(self, ref: str, event: str) -> None        # new|in_progress|in_review|blocked|done, mapping from config
+
+# platforms: Vcs (GitHub, GitLab, Fake)
+class Vcs(Protocol):
+    def open_pr(self, repo, branch, base, title, body, draft=True) -> tuple[int, str]
+    def status(self, repo, number, since_comment: str | None) -> PRStatus
+    def ci_log(self, repo, number, max_lines=200) -> str            # failed jobs only, tail
+    def reply(self, repo, number, comment_id, text) -> str          # returns posted comment id
+    def mark_ready(self, repo, number) -> None
+    def merge(self, repo, number, method, native: bool) -> None
+
+# git.py
+def worktree(repo: Repo, branch: str, base: str | None = None, detached=False) -> Path
+def push(path: Path) -> None                     # --force-with-lease only on own tq/ branches
+def rebase(path: Path, onto: str) -> bool        # False = conflict, left in progress for an agent
+def remove(path: Path, delete_branch=False) -> None
+
+# agents.py
+def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str) -> str
+def status(session_id: str) -> Literal["running","waiting","exited","unknown"]
+def resume(session_id: str, message: str) -> None
+def stop(session_id: str) -> None
+def list_sessions() -> dict[str, str]           # session_id -> status, from `claude agents --json`
+
+# usage.py
+@dataclass class Usage: session_pct: float; weekly_pct: float
+def usage() -> Usage | None
+```
+
+`agents.start` builds: `claude --bg -n NAME --model M --effort E --permission-mode P --allowed-tools ... --disallowed-tools ... --append-system-prompt PROMPT --add-dir ...`, with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
+
+## 8. Prompts
+
+The templates in `prompts/` are filled with the task id, the ticket ref and url, the plan sections, the notes (chronological), the worktree paths and the `tq` commands the role may use. Fixed rules in every prompt: work only in the given worktrees, commit and never push, call `tq done` at the end, write decisions with `tq note`, and send improvement ideas outside the scope with `tq add --proposed`.
+
+- `plan`: research first (code, CLAUDE.md, ticket, linked tickets, notes), then ask only unresolved questions. `full` uses the grill-me approach. Produce the plan file in the format of §5 and run `tq plan submit` until it is valid. Sizing rule: 1–2 hours per task, otherwise subtasks.
+- `implement`: implement the plan sections of this task in all worktrees, TDD, and run the checks before `tq done`.
+- `fix_ci` / `fix_rebase` / `fix_review`: the narrow problem (log tail / conflict / comments), the PR's plan section and the diff. For review comments: change the code or reply with a question using `tq pr reply`. Never resolve threads.
+
+## 9. Steps (daemon loops)
+
+Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`). A tick does not start a new session when `meta.paused` is set, when rate-limit pause is active, or when `usage()` is at or above `stop_new_sessions_at_pct`.
+
+- **sync**: import `search()` results as `new`. For each open imported task, `fetch` and apply the change table of CONCEPT §5.0. Children of an epic or ticket are imported. Unknown `blocked_by` tickets are imported as `proposed` (`source=dependency:<id>`).
+- **plan**: claim `new` tasks (not epics) up to `limits.plan`. Create a detached worktree on `origin/<default>` for each repo involved (task.repo, otherwise all repos of the instance, using `add_dirs`). Start the `plan` session. When a run ends without a valid submit: retry once, then `needs_user`.
+- **implement**: claim `approved` tasks that are not blocked, up to `limits.implement`. Emit `in_progress`. Create worktrees on `tq/{key}-{slug}`. Start the `implement` session. On `tq done`: run the repo checks in each worktree. If they are red, resume with the tail (≤ 200 lines) up to `check_retries`. If they are green, push and run `open_pr(draft=True)` with `Closes <ref>`, then `in_review`.
+- **watch**: for each PR in `draft|ready|mergeable`, call `status()`. Then apply the event table of CONCEPT §5.4. Comments are filtered: ids in `posted_comments`, and bots that are not in `bot_allowlist`. A fix run needs a free `limits.review` slot. Events are batched per PR. `tq pr reply` entries are posted by the service and recorded in `posted_comments`.
+- **merge**: for each `mergeable` PR whose conditions hold (CONCEPT §5.5), in `depends_on` order: `merge(native=merge_via=='native')`. Merges done by hand are detected by watch. After a merge: remove the worktree, delete the branch, check whether the task is `done`, and check whether dependents are unblocked (rebase their existing worktrees).
+
+**Recovery** at daemon start: for every `running` run, `agents.status(session_id)`. If it is `running` or `waiting`, adopt the run. If it is `exited` and `tq done` was never called, mark it `failed` and let the retry rules apply. If it is `unknown`, mark it `failed`. A task in `planning`/`implementing` without a running run returns to the claimable state of its step.
+
+**Rate limit**: if a session reports a rate limit, the run gets `rate_limited` and `meta.rate_limited_until` is set (reset time or now + 15 min). After that time, the service resumes the rate-limited runs first. They do not count as attempts.
+
+## 10. HTTP API
+
+`127.0.0.1:<port>`, JSON, no auth.
+
+| Method | Path | Body / result |
+|---|---|---|
+| GET | `/` | `index.html` |
+| GET | `/dashboard.js` | static |
+| GET | `/api/state` | `{tasks, prs, runs (running), limits: {step: [used, max]}, usage, paused}` |
+| GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
+| POST | `/api/tasks` | `{input, repo?, priority?, plan_mode?}` → same as `tq add` |
+| POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, cancel, pause, resume; `priority` with `{priority}` |
+| POST | `/api/pause`, `/api/resume` | global |
+
+Errors: 400 with `{error}` for an invalid transition or validation error, 404 for an unknown id.
+
+## 11. Dashboard
+
+- `dashboard.js` exports pure functions (`columns(state)`, `badges(task)`, `limitsText(state)`, `attachCommand(run)`, `filter(tasks, query)`) plus one `init()` that wires the DOM. `index.html` is markup plus CSS only. The page polls `/api/state` every 3 s.
+- Views: board (columns = states; badges blocked / needs_user / failed / paused), agents, PRs, task detail (plan rendered as text, deps as a list, runs, notes), header (limits, usage, global pause).
+- Actions as listed in §10. Input field on top.
+
+## 12. Tests (definition of done for every issue)
+
+- **Unit** (`tests/unit`, pytest): pure logic, no network, no `claude`, temporary SQLite.
+- **JS unit** (`tests/js`, `node --test`): `dashboard.js` functions.
+- **Integration** (`tests/integration`): platform modules against `respx` fixtures (GitHub, GitLab cloud and self-hosted base URL, Jira cloud and DC); `git` against temporary bare + clone repos; `agents` against `tests/bin/claude` (a fake that follows scripted behaviour, e.g. writes a file, commits, calls `tq done`, waits, or exits without done).
+- **Pipeline** (`tests/integration/test_pipeline.py`): fake platform + fake claude, `tq add` → `done` with automerge. Kill the daemon during implement, restart it, and the run is recovered.
+- **E2E** (`tests/e2e`, Playwright): `tq serve` with the fake platform. Input an idea → accept → approve the plan → the board reaches `in_review`.
+- **Live** (`-m live`, skipped by default): real test repos.
+
+An issue is done when its tests are written first, they pass, and `pytest` + `node --test` are green.

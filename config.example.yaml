@@ -1,0 +1,136 @@
+# tq – Task Queue Service configuration
+# Copy to ~/.config/tq/config.yaml and adjust.
+# Secrets are never stored here: *_env fields name environment variables.
+
+service:
+  db: ~/.tq/tq.db
+  worktrees: ~/.tq/worktrees
+  dashboard: { host: 127.0.0.1, port: 7878 }
+  poll_interval_s: 60          # tracker + PR polling
+
+# Max concurrent agent sessions per step (global, across all repos).
+# On a subscription, these limits are the main throttle for rate limits.
+limits:
+  plan: 2
+  implement: 5
+  review: 3                    # step 4 fix agents (CI, review comments, rebase conflicts)
+  stop_new_sessions_at_pct: 90 # subscription session or weekly usage, whichever is higher
+
+# Model + effort per agent role. The planner may override `model` per PR in the plan frontmatter.
+models:
+  plan:        { model: opus,   effort: high }
+  implement:   { model: sonnet, effort: medium }
+  fix_ci:      { model: sonnet, effort: medium }
+  fix_review:  { model: sonnet, effort: medium }
+  fix_rebase:  { model: sonnet, effort: medium }
+  repo_setup:  { model: haiku,  effort: low }
+
+# Applies to every agent in every repo.
+agents:
+  permission_mode: acceptEdits
+  allowed_tools:
+    - "Bash(tq *)"
+    - "Bash(git status*)"
+    - "Bash(git diff*)"
+    - "Bash(git log*)"
+    - "Bash(git add*)"
+    - "Bash(git commit*)"
+    - "Bash(git rebase*)"
+    - "Bash(npm *)"
+    - "Bash(pnpm *)"
+    - "Bash(pytest*)"
+    - "Bash(uv *)"
+    - "Bash(make *)"
+  disallowed_tools:
+    - "Bash(git push*)"        # the service pushes, never the agent
+    - "Bash(git reset --hard*)"
+    - "Bash(rm -rf*)"
+
+workflow:
+  plan_mode: light             # full (grill-me) | light (ask only when unclear) | none (ticket is the plan)
+  auto_approve_plans: false
+  check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
+  fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
+  pr_draft_until_ci_green: true
+  branch_pattern: "tq/{key}-{slug}"
+
+priority:
+  default: P2                  # P0 (highest) .. P3
+
+# One entry per server. Repos are matched to an instance by the host in `git remote`.
+instances:
+  github:
+    type: github
+    url: https://api.github.com
+    token_env: GITHUB_TOKEN
+    automerge: false           # default for repos on this instance
+    merge_via: native          # native = VCS auto-merge flag | service = tq merges
+    merge_method: squash
+    required_approvals: 1
+    bot_allowlist: []          # bot comments that count as review input
+    tracker:
+      assignee: me
+      priority_labels: { "priority:critical": P0, "priority:high": P1, "priority:low": P3 }
+      on:
+        new:         { add_label: "tq:new" }
+        in_progress: { remove_label: "tq:new", add_label: "in-progress" }
+        in_review:   { remove_label: "in-progress", add_label: "review" }
+        blocked:     { add_label: "blocked" }
+        done:        { close: true }
+
+  gitlab-com:
+    type: gitlab
+    url: https://gitlab.com
+    token_env: GITLAB_COM_TOKEN
+    automerge: true
+    merge_via: native
+    merge_method: squash
+    required_approvals: 1
+    bot_allowlist: []
+    tracker:
+      assignee: me
+      priority_labels: { "priority::1": P0, "priority::2": P1, "priority::4": P3 }
+      on:
+        new:         { add_label: "workflow::new" }
+        in_progress: { add_label: "workflow::in progress" }
+        in_review:   { add_label: "workflow::review" }
+        blocked:     { add_label: "workflow::blocked" }
+        done:        { close: true }
+
+  # gitlab-corp:                 # self-hosted example
+  #   type: gitlab
+  #   url: https://git.corp.example
+  #   token_env: GITLAB_CORP_TOKEN
+  #   automerge: false
+
+  # jira:
+  #   type: jira
+  #   flavor: cloud              # cloud | datacenter
+  #   url: https://corp.atlassian.net
+  #   token_env: JIRA_TOKEN
+  #   user_env: JIRA_USER
+  #   import_jql: "labels = agent AND status = 'To Do'"   # optional auto-import
+  #   project_repos: { PROJ: api, WEB: web }              # Jira project -> repo; no match -> needs_user
+  #   priorities: { Highest: P0, High: P1, Medium: P2, Low: P3, Lowest: P3 }
+  #   tracker:
+  #     assignee: me
+  #     on:
+  #       new:         { transition: "To Do" }
+  #       in_progress: { transition: "In Progress" }
+  #       in_review:   { transition: "In Review" }
+  #       blocked:     { transition: "Blocked" }
+  #       done:        { transition: "Done" }
+
+  files:
+    type: files                # ideas/tickets as markdown files
+    path: ~/.tq/tickets
+
+# Usually written by `tq repo add <path>`.
+repos:
+  # - name: api
+  #   path: ~/code/api
+  #   instance: gitlab-com
+  #   project: group/api
+  #   default_branch: main
+  #   checks: ["make lint", "make test"]
+  #   automerge: true          # overrides the instance default
