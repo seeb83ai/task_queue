@@ -65,7 +65,8 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
 def list_sessions():
     p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
     try:
-        return {e["id"]: map_status(e) for e in json.loads(p.stdout)}
+        # interactive sessions are listed too, without a short id
+        return {e["id"]: map_status(e) for e in json.loads(p.stdout) if "id" in e}
     except (json.JSONDecodeError, KeyError) as e:
         raise AgentError(f"claude agents --json: {p.stdout[:200]} {p.stderr[:200]}") from e
 

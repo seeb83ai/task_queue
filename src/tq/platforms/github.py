@@ -1,9 +1,9 @@
 """GitHub (cloud or Enterprise): Tracker + Vcs over REST, GraphQL where REST has no endpoint."""
-import os
 import re
 
 import httpx
 
+from tq import platforms
 from tq.models import Comment, PRStatus, Ticket
 
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
@@ -19,7 +19,7 @@ class GitHub:
         self.name, self.inst = name, inst
         self.url = inst.get("url", "https://api.github.com").rstrip("/")
         self.graphql_url = (self.url.removesuffix("/v3") if self.url.endswith("/api/v3") else self.url) + "/graphql"
-        token = os.environ.get(inst.get("token_env", "GITHUB_TOKEN"), "")
+        token = platforms.token(inst, "GITHUB_TOKEN")
         # ponytail: no pagination (per_page=100); add Link-header paging if a PR gets > 100 comments
         self.http = httpx.Client(base_url=self.url, timeout=30, follow_redirects=True, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",

@@ -34,3 +34,9 @@ def test_repo_tracker_overrides_vcs_instance():
            "repos": [{"name": "a", "instance": "github", "tracker": "files"}, {"name": "b", "instance": "github"}]}
     assert platforms.instance_for_repo(cfg, "a") == "files"
     assert platforms.instance_for_repo(cfg, "b") == "github"
+
+
+def test_missing_token_is_a_clear_error(monkeypatch):
+    monkeypatch.delenv("NOPE_TOKEN", raising=False)
+    with pytest.raises(platforms.PlatformError, match="NOPE_TOKEN is not set"):
+        platforms.token({"token_env": "NOPE_TOKEN"}, "GITHUB_TOKEN")

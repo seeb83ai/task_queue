@@ -1,3 +1,4 @@
+import os
 """Platform registry: config `type` -> class. A platform implements Tracker and/or Vcs (SPEC §7)."""
 import re
 
@@ -10,6 +11,14 @@ WEB_HOST = {"github": github.web_host, "gitlab": gitlab.web_host}
 ISSUE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?issues/(\d+)$")
 JIRA_KEY = re.compile(r"^([A-Z][A-Z0-9]+)-\d+$")
 PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
+
+
+def token(inst, default_env):
+    """API token from the instance's token_env; a clear error instead of an empty auth header."""
+    env = inst.get("token_env", default_env)
+    if not os.environ.get(env):
+        raise PlatformError(f"{env} is not set: export it for tq (and for tq serve)")
+    return os.environ[env]
 
 
 class PlatformError(RuntimeError):

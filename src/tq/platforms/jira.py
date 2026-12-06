@@ -3,6 +3,7 @@ import os
 
 import httpx
 
+from tq import platforms
 from tq.models import Ticket
 
 
@@ -34,7 +35,7 @@ class Jira:
     def __init__(self, name, inst):
         self.name, self.inst = name, inst
         self.cloud = inst.get("flavor", "cloud") == "cloud"
-        token = os.environ.get(inst.get("token_env", "JIRA_TOKEN"), "")
+        token = platforms.token(inst, "JIRA_TOKEN")
         auth = (os.environ.get(inst.get("user_env", "JIRA_USER"), ""), token) if self.cloud else None
         self.http = httpx.Client(base_url=f"{inst['url'].rstrip('/')}/rest/api/{3 if self.cloud else 2}", timeout=30,
                                  auth=auth, headers={} if self.cloud else {"Authorization": f"Bearer {token}"})

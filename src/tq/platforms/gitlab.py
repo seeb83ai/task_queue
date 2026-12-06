@@ -1,10 +1,10 @@
 """GitLab (gitlab.com or self-hosted): Tracker + Vcs over REST v4. Refs: group/project#iid."""
-import os
 import re
 from urllib.parse import quote
 
 import httpx
 
+from tq import platforms
 from tq.models import Comment, PRStatus, Ticket
 
 CI = {"success": "green", "failed": "red", "canceled": "red"}
@@ -27,7 +27,7 @@ class GitLab:
         self.url = inst.get("url", "https://gitlab.com").rstrip("/")
         # ponytail: no pagination (per_page=100); add X-Next-Page paging if lists grow past that
         self.http = httpx.Client(base_url=self.url + "/api/v4", timeout=30, follow_redirects=True,
-                                 headers={"PRIVATE-TOKEN": os.environ.get(inst.get("token_env", "GITLAB_TOKEN"), "")})
+                                 headers={"PRIVATE-TOKEN": platforms.token(inst, "GITLAB_TOKEN")})
         self.tracker = inst.get("tracker", {})
         self._me = None
 

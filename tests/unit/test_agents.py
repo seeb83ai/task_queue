@@ -54,3 +54,9 @@ def test_parse_start_output():
 ])
 def test_status_mapping(entry, expected):
     assert agents.map_status(entry) == expected
+
+
+def test_list_sessions_skips_interactive(monkeypatch):
+    out = '[{"kind": "interactive", "sessionId": "x", "status": "busy"}, {"id": "ab12", "status": "idle"}]'
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
+    assert agents.list_sessions() == {"ab12": "waiting"}
