@@ -76,11 +76,13 @@ def test_description_change_while_planning_resumes_session(setup, fake_claude):
     tid, ref = imported(db, tracker, "Planning", state="planning")
     db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'plan', 'p1', 'x')", (tid,))
     (tickets.parent / "wt" / f"plan-{tid}" / "api").mkdir(parents=True)   # the session worktree
+    fake_claude.add("p1aaaaaa")
+    db.execute("UPDATE runs SET session_id='p1aaaaaa' WHERE task_id=?", (tid,))
     fake_claude.behave("true")
     edit(tickets / "planning.md", "Original body", "Changed body")
     sync.tick(db, cfg)
     call = next(c for c in fake_claude.calls() if "--resume" in c["argv"])
-    assert call["argv"][call["argv"].index("--resume") + 1] == "p1" and "Changed body" in call["argv"][-1]
+    assert call["argv"][call["argv"].index("--resume") + 1] == "p1aaaaaa-0000-4000-8000-000000000000" and "Changed body" in call["argv"][-1]
 
 
 def test_description_change_after_approval_needs_user_once(setup):
@@ -126,3 +128,20 @@ def test_pr_closed_by_hand_needs_user(env, cfg):
     db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', 'b', 1, 'u', 'ready')", (tid,))
     watch.tick(db, cfg)
     assert "closed" in store.get_task(db, tid)["attention"]
+
+
+def test_ticket_closed_by_the_merge_completes_instead_of_cancelling(setup, env):
+    """GitHub closes the issue when the PR merges ("Closes #1"); sync may see that before watch sees the merge."""
+    from tq.platforms.fake import Fake
+    db, cfg, tracker, _ = setup
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake")}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api", "tracker": "files"}
+    fake = Fake("fake", cfg["instances"]["fake"])
+    fake.open_pr("acme/api", "b", "main", "t", "", draft=False)
+    fake.set_pr(1, state="merged")
+    tid, ref = imported(db, tracker, "Merged", state="mergeable")
+    db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', 'b', 1, 'u', 'mergeable')", (tid,))
+    tracker.emit(ref, "done")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] != "cancelled"
+    assert store.list_table(db, "prs")[0]["state"] == "merged"

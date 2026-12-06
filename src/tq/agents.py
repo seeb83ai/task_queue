@@ -17,8 +17,8 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
     a = cfg.get("agents", {})
     argv = ["claude", "--bg", "--model", model, "--effort", effort,
             "--permission-mode", a.get("permission_mode", "auto")]
-    if resume:
-        argv += ["--resume", resume]
+    if resume:   # --resume needs the full session UUID; the short id opens the session picker
+        argv += ["--resume", full_id(resume)]
     if a.get("allowed_tools"):
         argv += ["--allowed-tools", ",".join(a["allowed_tools"])]
     if a.get("disallowed_tools"):
@@ -44,10 +44,11 @@ def parse_id(output):
 
 
 def map_status(entry):
-    """No status = no live process. Unknown statuses count as running: never fail a live session."""
-    status = entry.get("status")
-    if not status:
+    """No pid = no live process (live test: a session stuck in a picker has a pid but no status).
+    Unknown statuses count as running: never fail a live session."""
+    if "pid" not in entry:
         return "exited"
+    status = entry.get("status")
     return "waiting" if status in ("idle", "waiting") else "running"
 
 
@@ -69,6 +70,14 @@ def list_sessions():
         return {e["id"]: map_status(e) for e in json.loads(p.stdout) if "id" in e}
     except (json.JSONDecodeError, KeyError) as e:
         raise AgentError(f"claude agents --json: {p.stdout[:200]} {p.stderr[:200]}") from e
+
+
+def full_id(short):
+    p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
+    try:
+        return next(e["sessionId"] for e in json.loads(p.stdout) if e.get("id") == short)
+    except (json.JSONDecodeError, StopIteration) as e:
+        raise AgentError(f"no session {short} to resume") from e
 
 
 def status(session_id, sessions=None):

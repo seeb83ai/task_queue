@@ -84,8 +84,7 @@ def test_exited_without_submit_retries_once_then_needs_user(env, cfg, fake_claud
         plan_step.tick(db, cfg)
         fake_claude.wait_idle()
         sid = store.list_table(db, "runs")[-1]["session_id"]
-        data = fake_claude.sessions(); data[sid].pop("status")    # process gone
-        (env / "fake-claude" / "sessions.json").write_text(json.dumps(data))
+        fake_claude.exit(sid)
         plan_step.tick(db, cfg)
     task = store.get_task(db, tid)
     assert [r["result"] for r in store.list_table(db, "runs")] == ["failed", "failed"]

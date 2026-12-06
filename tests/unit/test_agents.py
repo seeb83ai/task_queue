@@ -22,9 +22,11 @@ def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
     assert argv[-3:] == ["-n", "tq#1 plan · x", "do it"]
 
 
-def test_resume_command():
+def test_resume_command_uses_the_full_session_id(monkeypatch):
+    out = '[{"id": "ab12", "sessionId": "ab12-full-uuid"}]'
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
     argv = agents.command(CFG, name="n", prompt="checks failed", model="m", effort="e", resume="ab12")
-    assert argv[argv.index("--resume") + 1] == "ab12"
+    assert argv[argv.index("--resume") + 1] == "ab12-full-uuid"
 
 
 def test_env_strips_secrets_and_sets_tq_vars(monkeypatch):
@@ -46,17 +48,18 @@ def test_parse_start_output():
 
 
 @pytest.mark.parametrize("entry,expected", [
-    ({"id": "a", "status": "busy"}, "running"),
-    ({"id": "a", "status": "idle", "state": "done"}, "waiting"),
-    ({"id": "a", "status": "waiting"}, "waiting"),
-    ({"id": "a", "status": "something-new"}, "running"),
+    ({"id": "a", "pid": 1, "status": "busy"}, "running"),
+    ({"id": "a", "pid": 1, "status": "idle", "state": "done"}, "waiting"),
+    ({"id": "a", "pid": 1, "status": "waiting"}, "waiting"),
+    ({"id": "a", "pid": 1, "status": "something-new"}, "running"),
     ({"id": "a", "state": "done"}, "exited"),
+    ({"id": "a", "pid": 1, "state": "working"}, "running"),   # alive without status (e.g. in a picker)
 ])
 def test_status_mapping(entry, expected):
     assert agents.map_status(entry) == expected
 
 
 def test_list_sessions_skips_interactive(monkeypatch):
-    out = '[{"kind": "interactive", "sessionId": "x", "status": "busy"}, {"id": "ab12", "status": "idle"}]'
+    out = '[{"kind": "interactive", "sessionId": "x", "status": "busy"}, {"id": "ab12", "pid": 1, "status": "idle"}]'
     monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
     assert agents.list_sessions() == {"ab12": "waiting"}

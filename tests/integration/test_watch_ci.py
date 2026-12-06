@@ -59,12 +59,13 @@ def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
 
 def test_fix_resumes_implement_session_when_free(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl01', 'x', 'done')", (tid,))
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    fake_claude.add("impl0001")
     fake.set_pr(1, ci="red", log="boom")
     fake_claude.behave("sleep 5")
     watch.tick(db, cfg)
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
-    assert call["argv"][call["argv"].index("--resume") + 1] == "impl01"
+    assert call["argv"][call["argv"].index("--resume") + 1] == "impl0001-0000-4000-8000-000000000000"
 
 
 def test_fix_rounds_limit_needs_user(setup, fake_claude):

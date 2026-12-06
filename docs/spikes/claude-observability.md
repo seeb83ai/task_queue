@@ -50,6 +50,11 @@ of the process that ran `claude --bg`. Consequences:
   GitHub. Not solved yet: options are running the background service without tokens, a sandbox, or keeping `gh`
   and other credentialed tools off the allowlist (the denylist alone is not enough).
 
+### Resume and liveness (live test, 2026-12-06)
+- `claude --resume <short id>` does not resume: it opens the session picker ("No sessions match").
+  It needs the full UUID, the `sessionId` field of `claude agents --json --all`.
+- A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
+
 ## Open
 - Usage percentages (session/weekly): no CLI command found yet. tq reads
   `~/.tq/usage.json` = `{"session_pct": 42, "weekly_pct": 61, "updated_at": <unix seconds>}` and ignores it

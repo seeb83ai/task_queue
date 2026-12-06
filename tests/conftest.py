@@ -59,6 +59,18 @@ def fake_claude(env, monkeypatch):
             p = home / "sessions.json"
             return json.loads(p.read_text()) if p.exists() else {}
 
+        def add(self, sid, **fields):
+            """A session tq did not start in this test (default: alive and idle)."""
+            home.mkdir(parents=True, exist_ok=True)
+            data = self.sessions() | {sid: {"kind": "background", "pid": 1, "status": "idle"} | fields}
+            (home / "sessions.json").write_text(json.dumps(data))
+
+        def exit(self, sid):
+            """The session's process is gone."""
+            data = self.sessions()
+            data[sid].pop("status", None), data[sid].pop("pid", None)
+            (home / "sessions.json").write_text(json.dumps(data))
+
         def wait_idle(self, timeout=10):
             end = time.time() + timeout
             while time.time() < end:

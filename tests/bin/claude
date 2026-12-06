@@ -37,9 +37,10 @@ if args[:1] == ["_run"]:                      # internal: run behaviour, then go
     subprocess.run(os.environ.get("FAKE_CLAUDE_BEHAVIOR", "true"), shell=True)
     update(lambda d: d[sid].update(status="idle", state="done") if d[sid].get("status") else None)
 elif args[:1] == ["agents"]:
-    print(json.dumps(update(lambda d: [{"id": k, **v} for k, v in d.items()])))
+    print(json.dumps(update(lambda d: [{"id": k, "sessionId": f"{k}-0000-4000-8000-000000000000", **v}
+                                       for k, v in d.items()])))
 elif args[:1] == ["stop"]:
-    update(lambda d: d[args[1]].pop("status", None))
+    update(lambda d: [d[args[1]].pop(k, None) for k in ("status", "pid")])
     print(f"stopped {args[1]}")
 elif "-p" in args:                           # print mode: one structured answer
     if os.environ.get("FAKE_CLAUDE_FAIL"):
@@ -52,9 +53,14 @@ elif "--bg" in args:
         print(os.environ["FAKE_CLAUDE_FAIL"])
         sys.exit(1)
     name = args[args.index("-n") + 1]
-    sid = args[args.index("--resume") + 1] if "--resume" in args else secrets.token_hex(4)
+    if "--resume" in args:                   # like the real CLI: only the full UUID resumes
+        full = args[args.index("--resume") + 1]
+        assert len(full) == 36, f"--resume needs the full session id, got {full}"
+        sid = full[:8]
+    else:
+        sid = secrets.token_hex(4)
     update(lambda d: d.update({sid: {"name": name, "cwd": os.getcwd(), "kind": "background",
-                                      "status": "busy", "state": "working"}}))
+                                      "status": "busy", "state": "working", "pid": os.getpid()}}))
     env = {**os.environ, "FAKE_PROMPT": args[-1], "FAKE_SESSION": sid}
     subprocess.Popen([sys.argv[0], "_run", sid], env=env, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

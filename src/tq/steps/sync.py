@@ -2,7 +2,7 @@
 import logging
 
 from tq import actions, platforms, store
-from tq.steps import plan
+from tq.steps import plan, watch
 
 log = logging.getLogger("tq")
 CLAIMED = ("implementing", "in_review", "mergeable")
@@ -12,6 +12,17 @@ APPROVED = ("approved", *CLAIMED)
 
 def cancel(db, task, reason):
     actions.cancel(db, task["id"], reason)
+
+
+def merged_now(db, cfg, task):
+    """Poll the task's open PRs first: sync can see the closed ticket before watch sees the merge."""
+    for pr in db.execute(f"SELECT * FROM prs WHERE task_id=? AND state IN {watch.ACTIVE} AND number IS NOT NULL",
+                         (task["id"],)).fetchall():
+        try:
+            watch.poll(db, cfg, dict(pr))
+        except Exception as e:  # noqa: BLE001 – an unreachable PR must not keep a closed ticket alive
+            log.warning("poll of PR %s failed: %s", pr["url"], e)
+    return db.execute("SELECT 1 FROM prs WHERE task_id=? AND state='merged'", (task["id"],)).fetchone() is not None
 
 
 def changed(db, cfg, task, t):
@@ -37,6 +48,8 @@ def refresh(db, cfg, task):
     except LookupError:
         return cancel(db, task, "ticket deleted")
     if t.closed:
+        if merged_now(db, cfg, task):   # the merge closed the ticket ("Closes #1"); the merge step completes it
+            return
         return cancel(db, task, "ticket closed")
     me = tracker.me() if hasattr(tracker, "me") else None
     if me and t.assignee and t.assignee != me and task["state"] in CLAIMED:
