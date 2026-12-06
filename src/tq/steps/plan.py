@@ -53,7 +53,7 @@ def start(db, cfg, task, run_id):
 def cleanup(db, cfg):
     """Stop finished plan sessions and remove their worktrees."""
     for run in db.execute("""SELECT r.* FROM runs r WHERE r.role='plan' AND r.result!='running'
-                             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.result='running')"""):
+                             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.role='plan' AND x.result='running')"""):
         task = store.get_task(db, run["task_id"])
         for name, repo in config.repos(cfg).items():
             path = worktree_path(cfg, name, task["id"])

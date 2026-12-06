@@ -27,7 +27,7 @@ models:
 
 # Applies to every agent in every repo.
 agents:
-  permission_mode: acceptEdits
+  permission_mode: auto          # Claude Code classifier approves safe commands; acceptEdits stops at every unlisted command
   allowed_tools:
     - "Bash(tq *)"
     - "Bash(git -C *)"         # agents work from the session folder

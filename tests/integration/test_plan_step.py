@@ -141,3 +141,15 @@ def test_session_folder_names_the_run(env, cfg, fake_claude):
     plan_step.tick(db, cfg)
     [run] = store.list_table(db, "runs")
     assert (env / "wt" / "plan-1" / ".tq-run").read_text() == str(run["id"])
+
+
+def test_plan_session_stopped_while_implementation_runs(env, repo, cfg, fake_claude):
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    fake_claude.behave(submit_script(env))
+    plan_step.tick(db, cfg)
+    fake_claude.wait_idle()
+    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'implement', 'x', 'running')", (tid,))
+    plan_step.tick(db, cfg)
+    assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
+    assert not (env / "wt" / f"plan-{tid}").exists()

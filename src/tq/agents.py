@@ -16,7 +16,7 @@ class AgentError(RuntimeError):
 def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
     a = cfg.get("agents", {})
     argv = ["claude", "--bg", "--model", model, "--effort", effort,
-            "--permission-mode", a.get("permission_mode", "acceptEdits")]
+            "--permission-mode", a.get("permission_mode", "auto")]
     if resume:
         argv += ["--resume", resume]
     if a.get("allowed_tools"):
