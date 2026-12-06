@@ -13,7 +13,9 @@ def setting(cfg, repo, key, default):
 
 
 def merge_ready(db, cfg):
-    for pr in db.execute("SELECT * FROM prs WHERE state='mergeable' AND merge_requested_at IS NULL ORDER BY id").fetchall():
+    for pr in db.execute("""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
+                            WHERE p.state='mergeable' AND p.merge_requested_at IS NULL AND t.attention IS NULL
+                            ORDER BY p.id""").fetchall():
         repo = config.repos(cfg)[pr["repo"]]
         if not setting(cfg, repo, "automerge", False) or blocked(db, pr["task_id"]):
             continue
@@ -21,10 +23,14 @@ def merge_ready(db, cfg):
         if any(siblings.get(k) != "merged" for k in json.loads(pr["depends_on"])):
             continue
         native = setting(cfg, repo, "merge_via", "native") == "native"
-        platforms.get(cfg, repo["instance"]).merge(repo.get("project", pr["repo"]), pr["number"],
-                                                   setting(cfg, repo, "merge_method", "squash"), native)
+        try:
+            merged = platforms.get(cfg, repo["instance"]).merge(repo.get("project", pr["repo"]), pr["number"],
+                                                                setting(cfg, repo, "merge_method", "squash"), native)
+        except Exception as e:  # noqa: BLE001 – show it on the task instead of failing the step every tick
+            store.update_task(db, pr["task_id"], attention=f"merge of {pr['url']} failed: {e}"[:500])
+            continue
         db.execute("UPDATE prs SET merge_requested_at=?, state=? WHERE id=?",
-                   (store.now(), "mergeable" if native else "merged", pr["id"]))
+                   (store.now(), "merged" if merged else "mergeable", pr["id"]))
 
 
 def cleanup(db, cfg):

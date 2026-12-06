@@ -120,3 +120,16 @@ def test_dependents_are_rebased_after_blocker_is_done(setup, repo):
     merge.tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
     assert "merged blocker" in sh("log", "--format=%s", f"origin/tq/dep-{dependent}", cwd=repo)
+
+
+def test_merge_error_needs_user_and_is_not_retried(setup, monkeypatch):
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Broken")
+    calls = []
+    def fail(*a):
+        calls.append(a)
+        raise RuntimeError("merge refused")
+    monkeypatch.setattr(type(fake), "merge", lambda self, *a: fail(*a))
+    merge.tick(db, cfg)
+    merge.tick(db, cfg)
+    assert "merge refused" in store.get_task(db, tid)["attention"] and len(calls) == 1

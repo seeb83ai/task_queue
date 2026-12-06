@@ -151,6 +151,7 @@ class GitLab:
     def merge(self, project, iid, method, native):
         body = {"squash": method == "squash"} | ({"auto_merge": True, "merge_when_pipeline_succeeds": True} if native else {})
         self._send("PUT", self._mr(project, iid) + "/merge", body)
+        return not native
 
 
 def web_host(inst):

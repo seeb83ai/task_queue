@@ -182,12 +182,20 @@ class GitHub:
                   id=self._node(project, number))
 
     def merge(self, project, number, method, native):
+        """True when merged now; False when GitHub merges later (native auto-merge)."""
         if native:
-            self._gql("""mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(
-                input:{pullRequestId:$id,mergeMethod:$method}){clientMutationId}}""",
-                      id=self._node(project, number), method=method.upper())
-        else:
-            self._send("PUT", f"/repos/{project}/pulls/{number}/merge", {"merge_method": method})
+            try:
+                self._gql("""mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(
+                    input:{pullRequestId:$id,mergeMethod:$method}){clientMutationId}}""",
+                          id=self._node(project, number), method=method.upper())
+                return False
+            except RuntimeError as e:
+                # no branch protection / auto-merge disabled, or nothing left to wait for:
+                # tq has checked CI and approvals itself, so merge directly
+                if "not allowed" not in str(e) and "clean status" not in str(e):
+                    raise
+        self._send("PUT", f"/repos/{project}/pulls/{number}/merge", {"merge_method": method})
+        return True
 
 
 def web_host(inst):

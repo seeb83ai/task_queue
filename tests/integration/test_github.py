@@ -204,3 +204,14 @@ def test_enterprise_graphql_url(monkeypatch):
     monkeypatch.setenv("GH_T", "x")
     assert GitHub("ghe", {**INST, "url": "https://ghe.corp/api/v3"}).graphql_url == "https://ghe.corp/api/graphql"
     assert GitHub("gh", INST).graphql_url == "https://api.github.com/graphql"
+
+
+@pytest.mark.parametrize("error", ["Auto merge is not allowed for this repository", "Pull request is in clean status"])
+def test_native_merge_falls_back_to_direct_merge(gh, error):
+    """tq already checked CI and approvals; GitHub refuses auto-merge without branch protection or once clean."""
+    g, m = gh
+    m.get("/repos/acme/api/pulls/9").respond(json={"node_id": "PR_9"})
+    m.post("/graphql").respond(json={"errors": [{"message": error}]})
+    r = m.put("/repos/acme/api/pulls/9/merge").respond(200, json={"merged": True})
+    assert g.merge("acme/api", 9, "squash", native=True) is True
+    assert json.loads(r.calls[0].request.content) == {"merge_method": "squash"}

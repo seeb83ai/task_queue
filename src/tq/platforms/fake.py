@@ -57,3 +57,4 @@ class Fake(Files):
     def merge(self, project, number, method, native):
         self.set_pr(number, merge_requested={"method": method, "native": native},
                     **({} if native else {"state": "merged"}))
+        return not native
