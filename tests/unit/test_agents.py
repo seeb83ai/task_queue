@@ -48,6 +48,8 @@ def test_parse_start_output():
 @pytest.mark.parametrize("entry,expected", [
     ({"id": "a", "status": "busy"}, "running"),
     ({"id": "a", "status": "idle", "state": "done"}, "waiting"),
+    ({"id": "a", "status": "waiting"}, "waiting"),
+    ({"id": "a", "status": "something-new"}, "running"),
     ({"id": "a", "state": "done"}, "exited"),
 ])
 def test_status_mapping(entry, expected):

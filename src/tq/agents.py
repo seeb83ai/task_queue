@@ -43,7 +43,11 @@ def parse_id(output):
 
 
 def map_status(entry):
-    return {"busy": "running", "idle": "waiting"}.get(entry.get("status"), "exited")
+    """No status = no live process. Unknown statuses count as running: never fail a live session."""
+    status = entry.get("status")
+    if not status:
+        return "exited"
+    return "waiting" if status in ("idle", "waiting") else "running"
 
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
