@@ -18,6 +18,7 @@ def parser():
     a.add_argument("input")
     a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
     a.add_argument("--repo", help="target repo name")
+    a.add_argument("--plan", choices=["full", "light", "none"], help="planning depth (default: workflow.plan_mode)")
     a.add_argument("--proposed", action="store_true", help="put into the inbox")
     a.add_argument("--source", help="who proposes it, e.g. producer:deps")
     for name in actions.ACTIONS:
@@ -117,7 +118,7 @@ def install_service():
 def command(db, cfg, args):
     if args.cmd == "add":
         print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
-                          repo=args.repo, cfg=cfg))
+                          repo=args.repo, cfg=cfg, plan_mode=args.plan))
     elif args.cmd == "repo" and args.repo_cmd == "add":
         entry = actions.repo_add(cfg, args.path)
         print(f"added {entry['name']}: instance={entry['instance']} project={entry['project']} "

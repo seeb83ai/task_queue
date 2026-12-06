@@ -1,5 +1,5 @@
 """Step 2: plan `new` tasks with a (possibly interactive) background agent."""
-from tq import agents, config, git, store
+from tq import actions, agents, config, git, store
 from tq.steps.common import db_file, notes, render, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
@@ -53,7 +53,30 @@ def cleanup(db, cfg):
                 git.remove(repo["path"], path)
 
 
+def plan_without_agent(db, cfg):
+    """plan_mode none: the ticket is the plan, one PR in the task repo."""
+    for task in db.execute("""SELECT * FROM tasks WHERE state='new' AND kind='task' AND attention IS NULL
+                              AND paused=0 AND plan_mode='none'""").fetchall():
+        if task["repo"] not in config.repos(cfg):
+            store.update_task(db, task["id"], attention="plan mode none needs a configured repo (tq add --repo)")
+            continue
+        store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
+                                                  f"## Spec\n{task['body']}\n## PR main\n{task['body']}\n")
+        store.transition(db, task["id"], "planned")
+
+
+def auto_approve(db, cfg):
+    if not cfg.get("workflow", {}).get("auto_approve_plans"):
+        return
+    for (task_id,) in db.execute("SELECT id FROM tasks WHERE state='planned' AND attention IS NULL").fetchall():
+        try:
+            actions.approve(db, cfg, task_id)
+        except Exception as e:  # noqa: BLE001 – show it, the user approves by hand
+            store.update_task(db, task_id, attention=f"auto approve failed: {e}"[:500])
+
+
 def tick(db, cfg):
+    plan_without_agent(db, cfg)
     running = store.running_runs(db, "plan")
     sessions = agents.list_sessions() if running else {}
     for run in running:
@@ -75,3 +98,4 @@ def tick(db, cfg):
             store.update_run(db, run_id, result="failed")
             store.transition(db, task_id, "new")
             store.update_task(db, task_id, attention=str(e)[:500])
+    auto_approve(db, cfg)

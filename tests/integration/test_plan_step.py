@@ -101,3 +101,34 @@ def test_start_failure_needs_user(env, cfg, fake_claude, monkeypatch):
     plan_step.tick(db, cfg)
     task = store.get_task(db, tid)
     assert task["state"] == "new" and "not trusted" in task["attention"]
+
+
+def test_full_mode_prompt_uses_grill_me(env, cfg, fake_claude):
+    db = store.connect(env / "tq.db")
+    store.add_task(db, title="Big", source="user", state="new", plan_mode="full")
+    fake_claude.behave("sleep 5")
+    plan_step.tick(db, cfg)
+    assert "grill-me" in next(c for c in fake_claude.calls() if "--bg" in c["argv"])["argv"][-1]
+
+
+def test_none_mode_builds_plan_without_agent(env, cfg, fake_claude):
+    from tq import plan
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Bump httpx", body="Bump httpx to 0.30", source="user", state="new",
+                         plan_mode="none", repo="api")
+    no_repo = store.add_task(db, title="No repo", source="user", state="new", plan_mode="none")
+    plan_step.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "planned" and fake_claude.calls() == []
+    p = plan.parse(task["plan_md"], {"api"})
+    assert p.prs == [{"key": "main", "repo": "api"}] and "Bump httpx to 0.30" in p.sections["PR main"]
+    assert "repo" in store.get_task(db, no_repo)["attention"]
+
+
+def test_auto_approve(env, cfg, fake_claude):
+    cfg["workflow"] = {"auto_approve_plans": True}
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets")}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Auto", body="b", source="user", state="new", plan_mode="none", repo="api")
+    plan_step.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "approved"

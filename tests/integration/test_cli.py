@@ -96,3 +96,11 @@ def test_install_service(env, capsys, monkeypatch):
     assert "Environment=PATH=" in unit
     out = capsys.readouterr().out
     assert "systemctl --user enable --now tq" in out and "loginctl enable-linger" in out
+
+
+def test_add_plan_mode(env, capsys):
+    from tq import store
+    cli.main(["add", "x", "--plan", "none"])
+    cli.main(["add", "y"])
+    db = store.connect(env / "tq.db")
+    assert [store.get_task(db, i)["plan_mode"] for i in (1, 2)] == ["none", "light"]

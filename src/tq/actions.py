@@ -15,7 +15,7 @@ class NotFound(LookupError):
     pass
 
 
-def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None):
+def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
     text = text.strip()
     if not text:
         raise Invalid("input is empty")
@@ -23,8 +23,11 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
         run_id = os.environ.get("TQ_RUN_ID")
         source = f"agent:{run_id}" if run_id else "user"
     state = "proposed" if proposed else "new"
+    plan_mode = plan_mode or (cfg or {}).get("workflow", {}).get("plan_mode", "light")
     if "\n" not in text and (found := platforms.resolve(cfg or {}, text)):
-        return import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo)
+        tid = import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo)
+        store.update_task(db, tid, plan_mode=plan_mode)
+        return tid
     title = text.splitlines()[0][:120]
     if proposed:
         open_states = tuple(set(store.STATES) - store.TERMINAL)
@@ -32,7 +35,8 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
                          (source, title, *open_states)).fetchone()
         if dup:
             raise Invalid(f"duplicate of open task {dup[0]}")
-    return store.add_task(db, title=title, body=text, source=source, priority=priority, repo=repo, state=state)
+    return store.add_task(db, title=title, body=text, source=source, priority=priority, repo=repo, state=state,
+                          plan_mode=plan_mode)
 
 
 def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
