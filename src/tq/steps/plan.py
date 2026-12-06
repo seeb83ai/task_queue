@@ -99,3 +99,12 @@ def tick(db, cfg):
             store.transition(db, task_id, "new")
             store.update_task(db, task_id, attention=str(e)[:500])
     auto_approve(db, cfg)
+
+
+def resume(db, cfg, run, message):
+    """Send a message to a running plan session (e.g. the ticket changed)."""
+    task = store.get_task(db, run["task_id"])
+    cwd = worktree_path(cfg, task_repos(cfg, task)[0]["name"], task["id"])
+    model, effort = config.model(cfg, "plan")
+    agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
+                 name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)

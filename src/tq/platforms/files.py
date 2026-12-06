@@ -14,6 +14,7 @@ class Files:
     def __init__(self, name, inst):
         self.name = name
         self.dir = Path(inst["path"]).expanduser()
+        self.inst_user, self.auto_import = inst.get("user"), inst.get("import", False)
 
     def _path(self, ref):
         return self.dir / f"{ref.removeprefix('file:')}.md"
@@ -35,12 +36,20 @@ class Files:
         meta, body, _ = self._read(path)
         children = [f"file:{p.stem}" for p in sorted(self.dir.glob("*.md")) if self._read(p)[0].get("parent") == ref]
         status = meta.get("status", "new")
+        _, _, comment_text = self._read(path)
+        comments = [{"id": ts, "author": "", "body": body.strip()}
+                    for ts, body in re.findall(r"^## Comment (\S+)\n(.*?)(?=^## Comment |\Z)", comment_text, re.S | re.M)]
         return Ticket(ref=ref, instance=self.name, title=meta.get("title", path.stem), body=body, status=status,
                       priority=meta.get("priority"), assignee=meta.get("assignee"), url=str(path),
                       parent=meta.get("parent"), children=children, blocked_by=meta.get("blocked_by") or [],
-                      closed=status in CLOSED)
+                      closed=status in CLOSED, comments=comments)
+
+    def me(self):
+        return self.inst_user
 
     def search(self):
+        if not self.auto_import:
+            return []
         return [f"file:{p.stem}" for p in sorted(self.dir.glob("*.md")) if self._read(p)[0].get("status", "new") == "new"]
 
     def create(self, title, body, parent=None, project=None):

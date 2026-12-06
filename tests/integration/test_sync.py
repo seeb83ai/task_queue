@@ -1,0 +1,128 @@
+import pytest
+
+from tq import store
+from tq.platforms.files import Files
+from tq.steps import sync, watch
+
+
+@pytest.fixture
+def setup(env, cfg):
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets"), "import": True, "user": "me"}
+    db = store.connect(env / "tq.db")
+    return db, cfg, Files("files", cfg["instances"]["files"]), env / "tickets"
+
+
+def imported(db, tracker, title, state="new", **kw):
+    ref = tracker.create(title, "Original body")
+    t = tracker.fetch(ref)
+    return store.add_task(db, title=t.title, body=t.body, source="user", state=state, instance="files",
+                          ext_ref=ref, content_hash=t.content_hash, **kw), ref
+
+
+def edit(path, old, new):
+    path.write_text(path.read_text().replace(old, new))
+
+
+def test_search_imports_new_tickets_once(setup):
+    db, cfg, tracker, _ = setup
+    tracker.create("From the tracker", "b")
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    [t] = store.list_tasks(db)
+    assert (t["title"], t["state"], t["source"], t["ext_ref"]) == ("From the tracker", "new", "import:files", "file:from-the-tracker")
+
+
+def test_closed_ticket_cancels_and_stops_agent(setup, fake_claude):
+    db, cfg, tracker, _ = setup
+    tid, ref = imported(db, tracker, "Close me", state="implementing")
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'implement', 'abc', 'x')", (tid,))
+    db.execute("INSERT INTO prs (task_id, key, repo, number, url, state) VALUES (?, 'api', 'api', 3, 'u://3', 'draft')", (tid,))
+    tracker.emit(ref, "done")
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "cancelled" and "u://3" in task["error"]
+    assert store.running_runs(db) == []
+    assert any(c["argv"] == ["stop", "abc"] for c in fake_claude.calls())
+
+
+def test_deleted_ticket_cancels(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Gone")
+    (tickets / "gone.md").unlink()
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "cancelled"
+
+
+def test_reassigned_ticket_cancels(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Mine", state="in_review")
+    edit(tickets / "mine.md", "status: new", "status: new\nassignee: someone-else")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "cancelled"
+
+
+def test_description_change_before_approval_replans(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Planned", state="planned", plan_md="old plan")
+    edit(tickets / "planned.md", "Original body", "New body")
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert (task["state"], task["body"]) == ("new", "New body")
+    assert "ticket changed" in db.execute("SELECT text FROM notes").fetchone()[0]
+
+
+def test_description_change_while_planning_resumes_session(setup, fake_claude):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Planning", state="planning")
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'plan', 'p1', 'x')", (tid,))
+    (tickets.parent / "wt" / "api" / f"plan-{tid}").mkdir(parents=True)   # the session worktree
+    fake_claude.behave("true")
+    edit(tickets / "planning.md", "Original body", "Changed body")
+    sync.tick(db, cfg)
+    call = next(c for c in fake_claude.calls() if "--resume" in c["argv"])
+    assert call["argv"][call["argv"].index("--resume") + 1] == "p1" and "Changed body" in call["argv"][-1]
+
+
+def test_description_change_after_approval_needs_user_once(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Approved", state="approved")
+    edit(tickets / "approved.md", "Original body", "Rewritten")
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "approved" and "ticket changed after approval" in task["attention"]
+    store.update_task(db, tid, attention=None)
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None
+
+
+def test_comments_become_notes_once_and_own_are_skipped(setup):
+    db, cfg, tracker, _ = setup
+    tid, ref = imported(db, tracker, "Commented")
+    tracker.comment(ref, "Please also cover the admin API")
+    tracker.comment(ref, "<!-- tq -->\nPlan approved")
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    notes = [r[0] for r in db.execute("SELECT text FROM notes")]
+    assert len(notes) == 1 and "Please also cover the admin API" in notes[0]
+
+
+def test_priority_change(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Prio")
+    edit(tickets / "prio.md", "status: new", "status: new\npriority: P0")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["priority"] == "P0"
+
+
+def test_pr_closed_by_hand_needs_user(env, cfg):
+    from tq.platforms.fake import Fake
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake")}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="in_review")
+    fake = Fake("fake", cfg["instances"]["fake"])
+    fake.open_pr("acme/api", "b", "main", "t", "", draft=False)
+    fake.set_pr(1, state="closed")
+    db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', 'b', 1, 'u', 'ready')", (tid,))
+    watch.tick(db, cfg)
+    assert "closed" in store.get_task(db, tid)["attention"]

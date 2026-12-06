@@ -1,0 +1,82 @@
+"""Sync: import tickets from tracker filters and apply external ticket changes (CONCEPT §5.0)."""
+import logging
+
+from tq import actions, agents, platforms, store
+from tq.steps import plan
+
+log = logging.getLogger("tq")
+CLAIMED = ("implementing", "in_review", "mergeable")
+APPROVED = ("approved", *CLAIMED)
+
+
+def cancel(db, task, reason):
+    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result='running'", (task["id"],)).fetchall():
+        if run["session_id"]:
+            agents.stop(run["session_id"])
+        store.update_run(db, run["id"], result="stopped")
+    open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
+                                         (task["id"],))]
+    store.update_task(db, task["id"], attention=None,
+                      error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
+    store.transition(db, task["id"], "cancelled")
+
+
+def changed(db, cfg, task, t):
+    """Title or description changed in the tracker."""
+    if task["state"] in APPROVED:
+        actions.note(db, f"ticket changed after approval, new text:\n{t.title}\n\n{t.body}", task_id=task["id"])
+        store.update_task(db, task["id"], attention="ticket changed after approval: replan or ignore (see notes)")
+        return
+    store.update_task(db, task["id"], title=t.title, body=t.body)
+    if task["state"] == "planned":
+        actions.note(db, "ticket changed after planning; replanning", task_id=task["id"])
+        store.transition(db, task["id"], "new")
+    elif task["state"] == "planning":
+        for run in store.running_runs(db, "plan"):
+            if run["task_id"] == task["id"] and run["session_id"]:
+                plan.resume(db, cfg, run, f"The ticket changed. New text:\n\n{t.title}\n\n{t.body}\n\nAdapt the plan.")
+
+
+def refresh(db, cfg, task):
+    tracker = platforms.get(cfg, task["instance"])
+    try:
+        t = tracker.fetch(task["ext_ref"])
+    except LookupError:
+        return cancel(db, task, "ticket deleted")
+    if t.closed:
+        return cancel(db, task, "ticket closed")
+    me = tracker.me() if hasattr(tracker, "me") else None
+    if me and t.assignee and t.assignee != me and task["state"] in CLAIMED:
+        return cancel(db, task, f"ticket reassigned to {t.assignee}")
+    for c in t.comments:
+        if actions.MARK in c["body"]:
+            continue
+        prefix = f"ticket comment {c['id']} "
+        if not db.execute("SELECT 1 FROM notes WHERE task_id=? AND text LIKE ?", (task["id"], prefix + "%")).fetchone():
+            actions.note(db, f"{prefix}by {c['author'] or 'someone'}: {c['body']}", task_id=task["id"])
+    if t.priority and t.priority != task["priority"]:
+        store.update_task(db, task["id"], priority=t.priority)
+    if t.content_hash != task["content_hash"]:
+        if (t.title, t.body) != (task["title"], task["body"]):
+            changed(db, cfg, task, t)
+        store.update_task(db, task["id"], content_hash=t.content_hash)
+
+
+def tick(db, cfg):
+    for name, inst in (cfg.get("instances") or {}).items():
+        if inst.get("type") not in platforms.REGISTRY:
+            continue
+        try:
+            refs = platforms.get(cfg, name).search()
+        except Exception as e:  # noqa: BLE001 – one broken tracker must not stop the others
+            log.warning("search on %s failed: %s", name, e)
+            continue
+        for ref in refs:
+            if not db.execute("SELECT 1 FROM tasks WHERE instance=? AND ext_ref=?", (name, ref)).fetchone():
+                actions.import_ticket(db, cfg, name, ref, source=f"import:{name}", state="new")
+    open_states = tuple(set(store.STATES) - store.TERMINAL)
+    for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states}").fetchall():
+        try:
+            refresh(db, cfg, dict(task))
+        except Exception as e:  # noqa: BLE001
+            store.update_task(db, task["id"], error=f"sync: {e}"[:500])

@@ -18,6 +18,7 @@ class Ticket:
     children: list = field(default_factory=list)
     blocked_by: list = field(default_factory=list)
     closed: bool = False
+    comments: list = field(default_factory=list)   # [{"id", "author", "body"}], not part of the hash
 
     @property
     def content_hash(self):

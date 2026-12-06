@@ -70,6 +70,9 @@ def poll(db, cfg, pr):
                (st.ci, f"{st.approvals} approvals, {st.open_threads} open threads", pr["id"]))
     if st.state in ("merged", "closed"):
         db.execute("UPDATE prs SET state=? WHERE id=?", (st.state, pr["id"]))
+        if st.state == "closed" and not db.execute("SELECT 1 FROM prs WHERE task_id=? AND state!='closed'",
+                                                   (pr["task_id"],)).fetchone():
+            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']} was closed by hand; retry or cancel")
         return
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round

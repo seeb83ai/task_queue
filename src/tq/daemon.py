@@ -4,7 +4,7 @@ import time
 import traceback
 
 from tq import store
-from tq.steps import implement, merge, plan, watch
+from tq.steps import implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
 
@@ -12,7 +12,7 @@ log = logging.getLogger("tq")
 def steps(cfg):
     poll = cfg.get("service", {}).get("poll_interval_s", 60)
     # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
-    return [("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
+    return [("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
             ("watch", watch.tick, poll), ("merge", merge.tick, 5)]
 
 

@@ -7,6 +7,9 @@ import yaml
 from tq import config, plan, platforms, store
 
 
+MARK = "<!-- tq -->"   # on every tracker comment tq writes, so sync never reads it back as input
+
+
 class Invalid(ValueError):
     pass
 
@@ -119,7 +122,7 @@ def approve(db, cfg, task_id):
     # ponytail: tracker calls are not transactional; a failure midway may leave tickets behind on retry
     project = platforms.project_of(cfg, first_repo)
     ref = task["ext_ref"] or tracker.create(task["title"], task["body"], parent=None, project=project)
-    tracker.comment(ref, "Plan approved:\n\n" + task["plan_md"])
+    tracker.comment(ref, f"{MARK}\nPlan approved:\n\n" + task["plan_md"])
     sub_refs = {s["key"]: tracker.create(s["title"], p.sections[f"Subtask {s['key']}"], parent=ref, project=project)
                 for s in p.subtasks}
 

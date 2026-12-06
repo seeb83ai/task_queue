@@ -71,7 +71,9 @@ class GitHub:
             children=[self._ref(c, project) for c in self._optional(f"/repos/{project}/issues/{n}/sub_issues") or []],
             blocked_by=[self._ref(b, project) for b in
                         self._optional(f"/repos/{project}/issues/{n}/dependencies/blocked_by") or []],
-            closed=i["state"] == "closed")
+            closed=i["state"] == "closed",
+            comments=[{"id": str(c["id"]), "author": c["user"]["login"], "body": c["body"] or ""}
+                      for c in self._get(f"/repos/{project}/issues/{n}/comments")])
 
     def search(self):
         label = self.inst.get("import_label")

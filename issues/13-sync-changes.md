@@ -1,6 +1,6 @@
 ---
 title: "Sync: detect external ticket changes"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [07-github-platform]
@@ -14,11 +14,11 @@ The sync loop imports tickets from the configured filter and refreshes imported 
 
 ## Acceptance criteria
 
-- [ ] Import filter (`search()`) imports new tickets as `new`
-- [ ] Closed / deleted / reassigned → `cancelled`, running agents stopped, open PRs flagged only
-- [ ] Description changed before approval → replan; after approval → `needs_user` with diff
-- [ ] New ticket comments become notes; priority changes are applied
-- [ ] PR closed by hand → PR `closed`, only PR → task `needs_user`
+- [x] Import filter (`search()`) imports new tickets as `new`
+- [x] Closed / deleted / reassigned → `cancelled`, running agents stopped, open PRs flagged only
+- [x] Description changed before approval → replan; after approval → `needs_user` with diff
+- [x] New ticket comments become notes; priority changes are applied
+- [x] PR closed by hand → PR `closed`, only PR → task `needs_user`
 
 ## Blocked by
 

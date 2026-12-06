@@ -5,7 +5,7 @@ from tq.platforms.files import Files
 
 @pytest.fixture
 def tracker(tmp_path):
-    return Files("files", {"type": "files", "path": str(tmp_path / "tickets")})
+    return Files("files", {"type": "files", "path": str(tmp_path / "tickets"), "import": True})
 
 
 def test_create_fetch_comment_emit(tracker, tmp_path):

@@ -35,10 +35,12 @@ def test_fetch_issue(gh):
     m.get("/repos/acme/api/issues/42/parent").respond(404)
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(
         json=[{**issue(7), "repository_url": f"{API}/repos/acme/web"}])
+    m.get("/repos/acme/api/issues/42/comments").respond(json=[{"id": 3, "user": {"login": "bo"}, "body": "hi"}])
     t = g.fetch("acme/api#42")
     assert route.calls[0].request.headers["Authorization"] == "Bearer secret"
     assert (t.ref, t.title, t.priority, t.assignee, t.closed) == ("acme/api#42", "Issue 42", "P1", "sam", False)
     assert t.children == ["acme/api#43"] and t.blocked_by == ["acme/web#7"] and t.parent is None
+    assert t.comments == [{"id": "3", "author": "bo", "body": "hi"}]
 
 
 def test_search_uses_import_label(gh):
