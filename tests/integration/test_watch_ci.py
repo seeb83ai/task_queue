@@ -27,9 +27,10 @@ def setup(env, cfg, repo):
     return db, cfg, tid, pr, fake, wt
 
 
-def test_green_draft_is_marked_ready(setup, fake_claude):
+@pytest.mark.parametrize("ci", ["green", "none"])   # none: the repo has no CI at all
+def test_green_draft_is_marked_ready(setup, fake_claude, ci):
     db, cfg, tid, pr, fake, _ = setup
-    fake.set_pr(1, ci="green")
+    fake.set_pr(1, ci=ci)
     watch.tick(db, cfg)
     assert store.list_table(db, "prs")[0]["state"] == "ready"
     assert fake.prs()[0]["draft"] is False

@@ -101,7 +101,7 @@ def poll(db, cfg, pr):
                 f"### {c.id} by {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f"\n{c.body}"
                 for c in comments)})
         return
-    if st.ci == "green" and st.draft:
+    if st.ci in ("green", "none") and st.draft:
         vcs.mark_ready(project, pr["number"])
         db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))
         return
