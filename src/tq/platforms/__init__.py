@@ -1,13 +1,14 @@
 """Platform registry: config `type` -> class. A platform implements Tracker and/or Vcs (SPEC §7)."""
 import re
 
-from tq.platforms import github, gitlab
+from tq.platforms import github, gitlab, jira
 from tq.platforms.fake import Fake
 from tq.platforms.files import Files
 
-REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub, "gitlab": gitlab.GitLab}
+REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub, "gitlab": gitlab.GitLab, "jira": jira.Jira}
 WEB_HOST = {"github": github.web_host, "gitlab": gitlab.web_host}
 ISSUE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?issues/(\d+)$")
+JIRA_KEY = re.compile(r"^([A-Z][A-Z0-9]+)-\d+$")
 PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
 
 
@@ -53,6 +54,10 @@ def resolve(cfg, text):
     text = text.strip()
     if re.fullmatch(r"file:[\w.-]+", text):
         return instance_of_type(cfg, "files"), text
+    if m := JIRA_KEY.match(text):
+        jiras = {n: i for n, i in (cfg.get("instances") or {}).items() if i.get("type") == "jira"}
+        inst = next((n for n, i in jiras.items() if m[1] in i.get("project_repos", {})), next(iter(jiras), None))
+        return (inst, text) if inst else None
     if m := ISSUE_URL.match(text):
         inst = _by_host(cfg, m[1])
         return (inst, f"{m[2]}#{m[3]}") if inst else None

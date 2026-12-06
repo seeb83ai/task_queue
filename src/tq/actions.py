@@ -46,11 +46,17 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
     found = db.execute("SELECT id FROM tasks WHERE instance=? AND ext_ref=?", (instance, ref)).fetchone()
     if found:
         raise Invalid(f"{ref} already imported as task {found[0]}")
+    tracker = platforms.get(cfg, instance)
     try:
-        t = platforms.get(cfg, instance).fetch(ref)
+        t = tracker.fetch(ref)
     except LookupError as e:
         raise NotFound(str(e)) from e
-    tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo,
+    attention = None
+    if repo is None and hasattr(tracker, "repo_for"):
+        repo = tracker.repo_for(ref)
+        if repo is None:
+            attention = f"no repo for {ref.split('-')[0]}: add it to project_repos of instance {instance}"
+    tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
                          priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash,
                          kind="epic" if t.is_epic else "task")
     link(db, cfg, store.get_task(db, tid), t)

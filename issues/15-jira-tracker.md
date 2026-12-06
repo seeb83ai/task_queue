@@ -1,6 +1,6 @@
 ---
 title: "Jira tracker (cloud and data center)"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [13-sync-changes]
@@ -14,11 +14,11 @@ blocked_by: [13-sync-changes]
 
 ## Acceptance criteria
 
-- [ ] `tq add PROJ-123` imports the ticket; the repo comes from `project_repos`, no match → `needs_user`
-- [ ] Events run the configured transitions; a missing transition records an error and does not stop work
-- [ ] Jira priorities map to P0..P3
-- [ ] Subtasks, epics and issue links (blocks) are read
-- [ ] `respx` tests for cloud and DC flavors
+- [x] `tq add PROJ-123` imports the ticket; the repo comes from `project_repos`, no match → `needs_user`
+- [x] Events run the configured transitions; a missing transition records an error and does not stop work
+- [x] Jira priorities map to P0..P3
+- [x] Subtasks, epics and issue links (blocks) are read
+- [x] `respx` tests for cloud and DC flavors
 
 ## Blocked by
 

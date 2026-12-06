@@ -112,6 +112,7 @@ instances:
   #   import_jql: "labels = agent AND status = 'To Do'"   # optional auto-import
   #   project_repos: { PROJ: api, WEB: web }              # Jira project -> repo; no match -> needs_user
   #   priorities: { Highest: P0, High: P1, Medium: P2, Low: P3, Lowest: P3 }
+  #   subtask_type: Sub-task     # issue type for subtasks tq creates ("Subtask" in team-managed projects)
   #   tracker:
   #     assignee: me
   #     on:
