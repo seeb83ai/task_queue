@@ -14,6 +14,8 @@ def worktree_path(cfg, repo_name, task_id):
 
 def task_repos(cfg, task):
     repos = config.repos(cfg)
+    # ponytail: an idea without --repo gets a worktree of every repo; fine for a handful, pick repos by
+    # tracker project or ask the user first if the repo list grows large
     names = [task["repo"]] if task["repo"] else list(repos)
     if not names or any(n not in repos for n in names):
         raise agents.AgentError(f"no configured repo for this task (repo={task['repo']!r}); use `tq repo add`")
