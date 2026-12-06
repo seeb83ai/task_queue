@@ -237,7 +237,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Session states: `docs/spikes/claude-observability.md`, with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 
@@ -293,3 +293,68 @@ Errors: 400 with `{error}` for an invalid transition or validation error, 404 fo
 - **Live** (`-m live`, skipped by default): real test repos.
 
 An issue is done when its tests are written first, they pass, and `pytest` + `node --test` are green.
+
+## Claude Code CLI facts
+
+Measured with Claude Code v2.1.337 on a Pro subscription (December 2026). `src/tq/agents.py` and `src/tq/usage.py`
+are the only modules that depend on them.
+
+### Starting a background session
+`claude --bg -n NAME --model M "prompt"` prints:
+```
+Starting background service…
+backgrounded · 270c0c03 · tq-probe
+  claude agents             list sessions
+  ...
+```
+The short id is on the line `backgrounded · <id> · <name>`. `--resume`, `attach`, `logs`, `stop` and `rm` take that id.
+
+### Workspace trust
+`claude --bg` refuses an untrusted directory:
+`Workspace not trusted. Run \`claude\` in <dir> once and accept the trust prompt, then retry.`
+Trust is inherited by plain subdirectories, **but not by a git worktree inside a trusted folder**: a worktree is its own git root, and the trust lookup stops there . So every session starts in a plain session folder `~/.tq/worktrees/<session>/` that contains the worktrees (`<session>/<repo>/`). **Setup step:** run `claude` once in `~/.tq/worktrees` and accept the prompt. `tq init` prints this hint. A start that fails this way sets `needs_user`.
+
+### Session list: `claude agents --json --all`
+```json
+{"pid": 7333, "id": "270c0c03", "cwd": "...", "kind": "background", "startedAt": 1796592465309,
+ "sessionId": "270c0c03-02ea-...", "name": "tq-probe", "status": "idle", "state": "done"}
+```
+| Observed | Meaning | `agents.status` |
+|---|---|---|
+| `status: busy` | the agent is working | `running` |
+| `status: idle` | the turn ended, and the session waits for input | `waiting` |
+| no `status` (after `claude stop` or exit) | no live process | `exited` |
+| id not listed | unknown or removed | `unknown` |
+
+**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`. The conversation stays available for `--resume`. tq never calls `claude rm`.
+
+### Logs
+`claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
+
+### One-off structured answers
+`claude -p --output-format json --json-schema '<schema>' "prompt"` prints one JSON object; the answer is in
+`structured_output`, errors set `is_error`. Used by `tq repo add` (read-only tools only). The model tends to add
+explanations inside string values unless the prompt forbids it.
+
+### Environment of background sessions
+`claude --bg` hands the session to Claude's background service. The session does **not** get the environment
+of the process that ran `claude --bg`. Consequences:
+- `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. Fix: `.tq-run` in the session folder.
+- **Removing tokens from the environment has no effect**: agents see the background service's environment.
+  `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
+  GitHub. Not solved yet: options are running the background service without tokens, a sandbox, or keeping `gh`
+  and other credentialed tools off the allowlist (the denylist alone is not enough).
+
+### Resume and liveness
+- `claude --resume <short id>` does not resume: it opens the session picker ("No sessions match").
+  It needs the full UUID, the `sessionId` field of `claude agents --json --all`.
+- A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
+
+### Subscription usage
+`claude -p --output-format json /usage` answers locally, without a model call (`num_turns: 0`). Its `result` text has
+`Current session: 70% used` and `Current week (all models): 24% used`. tq parses both lines and caches the answer for
+5 minutes. Without a subscription the lines are missing, and tq does not throttle.
+
+### Not known yet
+- How a rate-limited background session looks in `claude agents --json`.
+- The context size of a session, for the resume-or-fresh decision.

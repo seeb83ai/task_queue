@@ -66,10 +66,13 @@ instances:
     url: https://api.github.com
     token_env: GITHUB_TOKEN
     automerge: false           # default for repos on this instance
-    merge_via: native          # native = VCS auto-merge flag | service = tq merges
+    merge_via: native          # native = VCS auto-merge flag (falls back to a direct merge when the repo
+                               # does not allow auto-merge) | service = tq merges
     merge_method: squash
-    required_approvals: 1
+    required_approvals: 1      # 0 when PRs are opened with your own account: GitHub forbids approving your own PR
     bot_allowlist: []          # bot comments that count as review input
+    import_label: agent        # optional: open issues with this label are imported on every sync
+    projects: [owner/repo]     # repos searched for import_label
     tracker:
       assignee: me
       priority_labels: { "priority:critical": P0, "priority:high": P1, "priority:low": P3 }

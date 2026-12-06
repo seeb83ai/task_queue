@@ -1,4 +1,4 @@
-"""The only module that knows the `claude` CLI. Formats: docs/spikes/claude-observability.md."""
+"""The only module that knows the `claude` CLI. Formats: SPEC.md, "Claude Code CLI facts"."""
 import json
 import os
 import re

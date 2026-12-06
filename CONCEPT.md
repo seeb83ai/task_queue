@@ -1,6 +1,6 @@
 # tq – Task Queue Service: Concept
 
-Status: concept agreed, input for spec and plan. Original idea: `PROJECT.md`. Config reference: `src/tq/config.example.yaml`.
+Status: concept agreed, input for spec and plan. Config reference: `src/tq/config.example.yaml`.
 
 ## 1. Goal
 
@@ -149,7 +149,7 @@ Watches only PRs from the `prs` table.
 - Only `claude --bg`, with `--name`, `--model`, `--effort` and `--append-system-prompt` (task id + `tq` commands). The user works with them through `claude agents` / `claude attach`.
 - **The agent interface is the `tq` CLI:** `tq plan submit`, `tq task done`, `tq note`, `tq pr reply`, `tq add --proposed --source agent:<id>`.
 - An agent that has a question asks in its session. The service detects the waiting state and shows `needs_user`.
-- Permissions are global (`agents.*`): `auto` mode (Claude Code's classifier; the live test showed that `acceptEdits` stops at nearly every chained shell command) + allowlist + denylist. **Agents never push**, and they have no API tokens: the service removes `*_TOKEN` and similar variables from their environment. **Known gap (live test):** `claude --bg` sessions run in Claude's background service and do not inherit this cleaned environment, and tools like `gh` use their own stored logins. Until this is solved, keep credentialed tools off the allowlist (see `docs/spikes/claude-observability.md`).
+- Permissions are global (`agents.*`): `auto` mode (Claude Code's classifier; the live test showed that `acceptEdits` stops at nearly every chained shell command) + allowlist + denylist. **Agents never push**, and they have no API tokens: the service removes `*_TOKEN` and similar variables from their environment. **Known gap (live test):** `claude --bg` sessions run in Claude's background service and do not inherit this cleaned environment, and tools like `gh` use their own stored logins. Until this is solved, keep credentialed tools off the allowlist (see SPEC.md, Claude Code CLI facts).
 - Liveness and recovery: the service matches `runs` against `claude agents --json`. When the daemon restarts, running sessions are adopted. A session that ended without `tq task done` gives a `failed` run, then a retry or `needs_user`.
 - Usage limit (subscription): no new sessions when `max(session_pct, weekly_pct) >= limits.stop_new_sessions_at_pct` (90). Running sessions finish. Fallback: the service detects rate-limit errors and pauses globally. A run that hits the rate limit is resumed later. It does not count as a retry.
 - Global pause/resume: `tq pause`, or the dashboard.
@@ -175,7 +175,7 @@ A single page on `127.0.0.1` with no auth. It polls `/api/state`. It has no own 
 | `vcs` | `open_pr`, `status`, `ci_log`, `reply`, `mark_ready`, `merge` | REST differences, self-hosted, native auto-merge, bot filter |
 | `git` | `worktree`, `push`, `rebase`, `remove` | Fetch, locks, cleanup, branch naming |
 | `agents` | `start`, `status`, `resume`, `stop` | **Only place that knows the `claude` CLI**: flags, permissions, prompt + notes, env stripping |
-| `usage` | `usage() → {session_pct, weekly_pct} \| None` | Data source (spike) |
+| `usage` | `usage() → {session_pct, weekly_pct} \| None` | Reads `claude -p /usage`, cached for 5 minutes |
 | `steps` | `sync`, `plan`, `implement`, `watch`, `merge` | Thin orchestration on top of the modules above |
 | `cli`, `web` | `tq …`, dashboard | No own logic |
 
@@ -194,11 +194,11 @@ A single page on `127.0.0.1` with no auth. It polls `/api/state`. It has no own 
 
 Stack: Python 3.12+, `sqlite3`, `asyncio`, `httpx`, `pyyaml`, a small HTTP server, one HTML file plus `dashboard.js`. Install with `uv tool install .`. Autostart is optional: a systemd user unit (`tq install-service`, `loginctl enable-linger`, on WSL2 `systemd=true` in `/etc/wsl.conf`). Without it, the user runs `tq serve` by hand.
 
-## 11. Open spikes (before or at the start of implementation)
+## 11. Open questions
 
-1. **`usage()`**: where to read session and weekly percentages without an interactive session. Candidates: the statusline JSON input, the endpoint behind `/usage` (undocumented), and the rate-limit error as a fallback.
-2. **Waiting state**: does `claude agents --json` show that a session is waiting for the user? Otherwise detect it with `claude logs`.
-3. **Size of a resumed session**: how the service gets the context size of a session (transcript) for the decision between resume and a fresh session.
+Settled in the live test: usage comes from `claude -p /usage`; `claude agents --json` shows waiting sessions
+(`status: idle`/`waiting`). Still open: how a rate-limited session looks, and the context size of a session for the
+decision between resume and a fresh session. Details: SPEC.md, Claude Code CLI facts.
 
 ## 12. Not included for now (YAGNI)
 
