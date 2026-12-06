@@ -13,9 +13,20 @@ test("columns groups tasks by state in pipeline order", () => {
   assert.deepEqual(cols.find(c => c.state === "done").tasks.map(t => t.id), [2]);
 });
 
-test("terminal states other than done are not shown as columns", () => {
-  const cols = columns({ tasks: [{ id: 1, state: "rejected" }] });
-  assert.equal(cols.flatMap(c => c.tasks).length, 0);
+test("finished tasks of the last week show in the done column, older ones disappear", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const cols = columns({ tasks: [
+    { id: 1, state: "cancelled", updated_at: "2026-12-09T00:00:00+00:00" },
+    { id: 2, state: "rejected", updated_at: "2026-12-08T00:00:00+00:00" },
+    { id: 3, state: "failed", updated_at: "2026-12-07T00:00:00+00:00" },
+    { id: 4, state: "done", updated_at: "2026-12-01T00:00:00+00:00" },
+  ] }, now);
+  assert.deepEqual(cols.find(c => c.state === "done").tasks.map(t => t.id), [1, 2, 3]);
+});
+
+test("finished tasks other than done get a label", () => {
+  assert.deepEqual(badges({}, { state: "cancelled" }), [{ kind: "final", text: "Cancelled" }]);
+  assert.deepEqual(badges({}, { state: "done" }), []);
 });
 
 import { actionsFor } from "../../src/tq/static/dashboard.js";

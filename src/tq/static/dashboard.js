@@ -3,8 +3,13 @@ export const COLUMNS = ["proposed", "new", "planning", "planned", "approved",
   "implementing", "in_review", "mergeable", "done"];
 const TERMINAL = ["rejected", "done", "cancelled", "failed"];
 
-export function columns(state) {
-  return COLUMNS.map(s => ({ state: s, tasks: state.tasks.filter(t => t.state === s) }));
+const WEEK = 7 * 24 * 3600 * 1000;
+
+// Every task is visible; finished ones (done, cancelled, rejected, failed) sit in "done" for a week.
+export function columns(state, now = Date.now()) {
+  const column = t => TERMINAL.includes(t.state) ? "done" : t.state;
+  const recent = t => !TERMINAL.includes(t.state) || !t.updated_at || now - Date.parse(t.updated_at) < WEEK;
+  return COLUMNS.map(s => ({ state: s, tasks: state.tasks.filter(t => column(t) === s && recent(t)) }));
 }
 
 export function actionsFor(task) {
@@ -24,6 +29,8 @@ export function detailActions(task) {
 export function badges(state, task) {
   const run = (state.runs || []).find(r => r.task_id === task.id && r.result === "running");
   return [
+    ...(TERMINAL.includes(task.state) && task.state !== "done"
+      ? [{ kind: "final", text: task.state[0].toUpperCase() + task.state.slice(1) }] : []),
     ...(run ? [{ kind: "run", text: run.role }] : []),
     ...(task.blocked ? [{ kind: "blocked", text: "blocked" }] : []),
     ...(task.paused ? [{ kind: "paused", text: "paused" }] : []),
@@ -49,7 +56,7 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const BADGE_ICON = { run: "● ", blocked: "⛔ ", paused: "⏸ " };
+const BADGE_ICON = { run: "● ", blocked: "⛔ ", paused: "⏸ ", final: "✕ " };
 const button = (action, id) => `<button data-action="${action}" data-id="${id}">${action}</button>`;
 let current = null;   // last /api/state
 let openTask = null;  // id shown in the detail panel
