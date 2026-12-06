@@ -32,9 +32,9 @@ def instance_of_type(cfg, type_):
 
 
 def instance_for_repo(cfg, repo_name):
-    """Tracker instance for tickets of a repo: its own instance, else the files instance."""
-    repo = next((r for r in cfg.get("repos") or [] if r["name"] == repo_name), None)
-    return (repo or {}).get("instance") or instance_of_type(cfg, "files")
+    """Tracker instance for tickets of a repo: `tracker`, else its VCS instance, else the files instance."""
+    repo = next((r for r in cfg.get("repos") or [] if r["name"] == repo_name), None) or {}
+    return repo.get("tracker") or repo.get("instance") or instance_of_type(cfg, "files")
 
 
 def project_of(cfg, repo_name):

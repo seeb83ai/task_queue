@@ -27,3 +27,10 @@ def test_project_instance_from_remote():
     assert platforms.match_remote(CFG, "git@github.com:acme/web.git") == ("github", "acme/web")
     assert platforms.match_remote(CFG, "https://ghe.corp/acme/api.git") == ("ghe", "acme/api")
     assert platforms.match_remote(CFG, "https://unknown.host/a/b") == (None, "a/b")
+
+
+def test_repo_tracker_overrides_vcs_instance():
+    cfg = {"instances": {"github": {"type": "github"}, "files": {"type": "files", "path": "/t"}},
+           "repos": [{"name": "a", "instance": "github", "tracker": "files"}, {"name": "b", "instance": "github"}]}
+    assert platforms.instance_for_repo(cfg, "a") == "files"
+    assert platforms.instance_for_repo(cfg, "b") == "github"

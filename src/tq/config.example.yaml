@@ -131,6 +131,7 @@ repos:
   # - name: api
   #   path: ~/code/api
   #   instance: gitlab-com
+  #   tracker: files           # optional: tickets in another instance than the VCS
   #   project: group/api
   #   default_branch: main
   #   checks: ["make lint", "make test"]
