@@ -33,6 +33,7 @@ def start(db, cfg, task, run_id):
     wts = [(r["name"], git.worktree(r["path"], worktree_path(cfg, r["name"], task["id"]),
                                     ref=f"origin/{r.get('default_branch', 'main')}")) for r in repos]
     model, effort = config.model(cfg, "plan")
+    store.update_run(db, run_id, model=model)
     return agents.start(
         cfg, cwd=wts[0][1], run_id=run_id, db=db_file(db), config=config.path(),
         name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort,

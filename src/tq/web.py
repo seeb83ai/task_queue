@@ -5,17 +5,26 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
-from tq import actions, store
+from tq import actions, store, usage
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8")}
 
 
-def state(db):
+STEP_ROLES = {"plan": ("plan",), "implement": ("implement",), "review": ("fix_ci", "fix_review", "fix_rebase")}
+DEFAULT_LIMITS = {"plan": 2, "implement": 5, "review": 3}
+
+
+def state(db, cfg=None):
+    limits = (cfg or {}).get("limits", {})
+    running = [r for r in store.list_table(db, "runs") if r["result"] == "running"]
+    u = usage.usage()
     tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
     return {"tasks": tasks, "prs": store.list_table(db, "prs"),
-            "runs": [r for r in store.list_table(db, "runs") if r["result"] == "running"],
-            "paused": bool(store.get_meta(db, "paused"))}
+            "runs": running, "paused": bool(store.get_meta(db, "paused")),
+            "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
+                       for step, roles in STEP_ROLES.items()},
+            "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct}}
 
 
 def start(db_path, host, port, cfg=None):
@@ -41,7 +50,7 @@ def start(db_path, host, port, cfg=None):
                 return self.send(200, (files("tq") / "static" / name).read_bytes(), ctype)
             with lock:
                 if self.path == "/api/state":
-                    return self.send(200, state(db))
+                    return self.send(200, state(db, cfg))
                 if m := re.fullmatch(r"/api/tasks/(\d+)", self.path):
                     try:
                         return self.send(200, actions.details(db, int(m[1])))

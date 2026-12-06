@@ -94,6 +94,7 @@ MIGRATIONS = [
     );
     """,
     "ALTER TABLE prs ADD COLUMN merge_requested_at TEXT;",
+    "ALTER TABLE runs ADD COLUMN model TEXT;",
 ]
 
 

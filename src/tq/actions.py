@@ -4,7 +4,7 @@ import os
 
 import yaml
 
-from tq import config, plan, platforms, store
+from tq import agents, config, plan, platforms, store
 
 
 MARK = "<!-- tq -->"   # on every tracker comment tq writes, so sync never reads it back as input
@@ -210,8 +210,27 @@ def resume(db):
     store.set_meta(db, "paused", None)
 
 
+def cancel(db, task_id, reason="cancelled by the user"):
+    """Stop running agents and cancel. Open PRs are only noted: the user decides about them."""
+    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result='running'", (task_id,)).fetchall():
+        if run["session_id"]:
+            agents.stop(run["session_id"])
+        store.update_run(db, run["id"], result="stopped")
+    open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
+                                         (task_id,))]
+    store.update_task(db, task_id, attention=None,
+                      error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
+    store.transition(db, task_id, "cancelled")
+
+
+def retry(db, task_id):
+    """Clear what stops the steps from picking the task up again."""
+    store.update_task(db, task_id, attention=None, error=None)
+    db.execute("UPDATE prs SET fix_rounds=0 WHERE task_id=?", (task_id,))
+
+
 INBOX = {"accept": "new", "reject": "rejected"}
-ACTIONS = [*INBOX, "approve", "replan", "pause", "resume"]
+ACTIONS = [*INBOX, "approve", "replan", "pause", "resume", "cancel", "retry", "priority"]
 
 
 def act(db, cfg, task_id, action, **params):
@@ -231,6 +250,14 @@ def act(db, cfg, task_id, action, **params):
             replan(db, task_id, params.get("reason"))
         elif action in ("pause", "resume"):
             store.update_task(db, task_id, paused=int(action == "pause"))
+        elif action == "cancel":
+            cancel(db, task_id)
+        elif action == "retry":
+            retry(db, task_id)
+        elif action == "priority":
+            if params.get("priority") not in ("P0", "P1", "P2", "P3"):
+                raise Invalid("priority must be P0..P3")
+            store.update_task(db, task_id, priority=params["priority"])
     except (store.InvalidTransition, plan.PlanError, platforms.PlatformError) as e:
         raise Invalid(str(e)) from e
 

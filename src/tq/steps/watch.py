@@ -32,6 +32,7 @@ def start_fix(db, cfg, pr, role, prompt_values):
                          ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
     wt = worktree(cfg, pr)
     model, effort = config.model(cfg, role)
+    store.update_run(db, run_id, model=model)
     try:
         sid = agents.start(
             cfg, cwd=wt, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],

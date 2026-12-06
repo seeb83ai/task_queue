@@ -5,24 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tq</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e5e8; --muted: #6b7280; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #1b1e24; --line: #2a2e36; --muted: #9aa0aa; } }
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e5e8; --muted: #6b7280; --accent: #2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #1b1e24; --line: #2a2e36; --muted: #9aa0aa; --accent: #60a5fa; } }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); }
-  header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--line); font-weight: 600; }
-  header form { flex: 1; } header input { width: 100%; max-width: 560px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font: inherit; }
-  .card button { margin: 6px 6px 0 0; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; cursor: pointer; font: inherit; font-size: 12px; }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  header .brand { font-weight: 700; }
+  nav a { color: var(--muted); text-decoration: none; margin-right: 12px; } nav a.active { color: var(--accent); font-weight: 600; }
+  header form { flex: 1; } header input { width: 100%; max-width: 520px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font: inherit; }
+  #limits { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  button { padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); cursor: pointer; font: inherit; font-size: 12px; }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   #board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); gap: 12px; padding: 16px 20px; overflow-x: auto; }
   .column h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
-  .badge { font-size: 12px; margin-top: 4px; } .badge.run { color: #2563eb; } .badge.attention { color: #d97706; } .badge.blocked { color: #dc2626; }
-  .card .meta { font-size: 12px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; cursor: pointer; }
+  .card button { margin: 6px 6px 0 0; }
+  .meta { font-size: 12px; color: var(--muted); }
+  .badge { font-size: 12px; margin-top: 4px; } .badge.run { color: var(--accent); } .badge.attention { color: #d97706; }
+  .badge.blocked { color: #dc2626; } .badge.paused { color: var(--muted); }
+  #agents, #prs { padding: 16px 20px; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); } th { font-size: 12px; color: var(--muted); }
+  code.copy { cursor: copy; }
+  .empty { color: var(--muted); }
+  #detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto; background: var(--card);
+            border-left: 1px solid var(--line); padding: 16px 20px; box-shadow: -8px 0 24px rgba(0,0,0,.12); }
+  #detail h2 { margin: 0 32px 4px 0; font-size: 18px; } #detail h3 { font-size: 13px; color: var(--muted); margin: 16px 0 4px; }
+  #detail pre { white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; font-size: 12px; }
+  #detail .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  #detail .close { position: absolute; top: 12px; right: 12px; font-size: 16px; }
 </style>
 </head>
 <body>
-<header><span>tq</span>
+<header>
+  <span class="brand">tq</span>
+  <nav><a href="#board">Board</a><a href="#agents">Agents</a><a href="#prs">PRs</a></nav>
   <form id="add"><input name="input" placeholder="Idea, ticket ref or URL" aria-label="Add idea or ticket" autocomplete="off"></form>
+  <span id="limits"></span>
+  <button id="pause" type="button">pause all</button>
 </header>
-<main id="board"></main>
+<main>
+  <div id="board"></div>
+  <div id="agents" hidden></div>
+  <div id="prs" hidden></div>
+</main>
+<aside id="detail" hidden aria-label="Task detail"></aside>
 <script type="module">import { init } from "/dashboard.js"; init();</script>
 </body>
 </html>

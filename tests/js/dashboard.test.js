@@ -41,3 +41,29 @@ test("planned tasks offer approve and replan", () => {
 test("blocked tasks get a badge", () => {
   assert.deepEqual(badges({ runs: [] }, { id: 1, blocked: true }), [{ kind: "blocked", text: "blocked" }]);
 });
+
+import { detailActions, limitsText, attachCommand, runtime, prsFor } from "../../src/tq/static/dashboard.js";
+
+test("detail actions depend on state, attention and pause", () => {
+  assert.deepEqual(detailActions({ state: "planned", paused: 0 }), ["approve", "replan", "pause", "cancel"]);
+  assert.deepEqual(detailActions({ state: "implementing", paused: 1, attention: "x" }), ["retry", "resume", "cancel"]);
+  assert.deepEqual(detailActions({ state: "done", paused: 0 }), []);
+});
+
+test("limits text", () => {
+  assert.equal(limitsText({ limits: { plan: [1, 2], implement: [3, 5] } }), "plan 1/2 · implement 3/5");
+});
+
+test("attach command uses the session id", () => {
+  assert.equal(attachCommand({ session_id: "ab12" }), "claude attach ab12");
+  assert.equal(attachCommand({ session_id: null }), "");
+});
+
+test("runtime in minutes", () => {
+  assert.equal(runtime({ started_at: "2026-01-01T10:00:00+00:00" }, Date.parse("2026-01-01T10:42:00Z")), "42m");
+  assert.equal(runtime({ started_at: "2026-01-01T10:00:00+00:00" }, Date.parse("2026-01-01T12:05:00Z")), "2h 5m");
+});
+
+test("prs of a task", () => {
+  assert.deepEqual(prsFor({ prs: [{ id: 1, task_id: 2 }, { id: 3, task_id: 4 }] }, 2).map(p => p.id), [1]);
+});

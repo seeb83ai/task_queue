@@ -1,7 +1,7 @@
 """Sync: import tickets from tracker filters and apply external ticket changes (CONCEPT §5.0)."""
 import logging
 
-from tq import actions, agents, platforms, store
+from tq import actions, platforms, store
 from tq.steps import plan
 
 log = logging.getLogger("tq")
@@ -9,16 +9,9 @@ CLAIMED = ("implementing", "in_review", "mergeable")
 APPROVED = ("approved", *CLAIMED)
 
 
+
 def cancel(db, task, reason):
-    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result='running'", (task["id"],)).fetchall():
-        if run["session_id"]:
-            agents.stop(run["session_id"])
-        store.update_run(db, run["id"], result="stopped")
-    open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
-                                         (task["id"],))]
-    store.update_task(db, task["id"], attention=None,
-                      error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
-    store.transition(db, task["id"], "cancelled")
+    actions.cancel(db, task["id"], reason)
 
 
 def changed(db, cfg, task, t):

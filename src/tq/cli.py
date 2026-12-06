@@ -27,6 +27,8 @@ def parser():
                         help="task id" + (" (omit for all: no new agent sessions)" if name in ("pause", "resume") else ""))
         if name == "replan":
             sp.add_argument("--reason")
+        if name == "priority":
+            sp.add_argument("priority", choices=["P0", "P1", "P2", "P3"])
     sub.add_parser("note", help="agent: add a note to the current task").add_argument("text")
     sub.add_parser("done", help="agent: the current run finished its job")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
@@ -140,7 +142,8 @@ def command(db, cfg, args):
     elif args.cmd in ("pause", "resume") and args.id is None:
         (actions.pause if args.cmd == "pause" else actions.resume)(db)
     elif args.cmd in actions.ACTIONS:
-        actions.act(db, cfg, args.id, args.cmd, reason=getattr(args, "reason", None))
+        actions.act(db, cfg, args.id, args.cmd, reason=getattr(args, "reason", None),
+                    priority=getattr(args, "priority", None))
     elif args.cmd == "list":
         tasks = store.list_tasks(db, args.state)
         if args.json:

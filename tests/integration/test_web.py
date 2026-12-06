@@ -75,3 +75,8 @@ def test_global_pause(server):
     assert json.loads(get(server + "/api/state")[2])["paused"] is True
     post(server + "/api/resume")
     assert json.loads(get(server + "/api/state")[2])["paused"] is False
+
+
+def test_state_has_limits_and_usage(server):
+    data = json.loads(get(server + "/api/state")[2])
+    assert data["limits"]["implement"] == [0, 5] and data["usage"] is None

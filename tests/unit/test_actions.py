@@ -56,3 +56,19 @@ def test_accept_reject(db):
 def test_empty_input_is_invalid(db):
     with pytest.raises(actions.Invalid):
         actions.add(db, "   ")
+
+
+def test_priority_retry_cancel(db):
+    tid = actions.add(db, "x")
+    actions.act(db, {}, tid, "priority", priority="P0")
+    assert store.get_task(db, tid)["priority"] == "P0"
+    with pytest.raises(actions.Invalid):
+        actions.act(db, {}, tid, "priority", priority="P9")
+    store.update_task(db, tid, attention="stuck", error="boom")
+    pr = db.execute("INSERT INTO prs (task_id, key, repo, fix_rounds) VALUES (?, 'a', 'api', 5)", (tid,)).lastrowid
+    actions.act(db, {}, tid, "retry")
+    t = store.get_task(db, tid)
+    assert t["attention"] is None and t["error"] is None
+    assert db.execute("SELECT fix_rounds FROM prs WHERE id=?", (pr,)).fetchone()[0] == 0
+    actions.act(db, {}, tid, "cancel")
+    assert store.get_task(db, tid)["state"] == "cancelled"

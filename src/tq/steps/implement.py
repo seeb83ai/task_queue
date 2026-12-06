@@ -42,6 +42,7 @@ def start(db, cfg, task, run_id):
     db.executemany("UPDATE prs SET branch=? WHERE id=?", [(name, pr["id"]) for pr in prs])
     model, effort = config.model(cfg, "implement")
     model = next((p["model"] for p in plan_of(task).prs if p.get("model")), model)
+    store.update_run(db, run_id, model=model)
     checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
     first, *rest = paths.values()
     return agents.start(
