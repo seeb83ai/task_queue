@@ -67,3 +67,17 @@ def status(session_id, sessions=None):
 
 def stop(session_id):
     subprocess.run(["claude", "stop", session_id], capture_output=True)
+
+
+def ask(cfg, *, cwd, prompt, schema, model, effort):
+    """One non-interactive, read-only answer with structured output (`claude -p --json-schema`)."""
+    argv = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json",
+            "--allowed-tools", "Read,Glob,Grep", "--json-schema", json.dumps(schema), prompt]
+    p = subprocess.run(argv, cwd=cwd, env=environment(cfg, run_id=0, db="", config=""), capture_output=True, text=True)
+    try:
+        out = json.loads(p.stdout)
+    except json.JSONDecodeError as e:
+        raise AgentError((p.stdout + p.stderr).strip()[:500] or "claude -p printed nothing") from e
+    if out.get("is_error") or "structured_output" not in out:
+        raise AgentError(str(out.get("result") or out)[:500])
+    return out["structured_output"]

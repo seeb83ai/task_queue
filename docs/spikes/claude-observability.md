@@ -36,6 +36,11 @@ Trust is inherited by subdirectories. **Setup step:** run `claude` once in `~/.t
 ### Logs
 `claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
 
+### One-off structured answers
+`claude -p --output-format json --json-schema '<schema>' "prompt"` prints one JSON object; the answer is in
+`structured_output`, errors set `is_error`. Used by `tq repo add` (read-only tools only). The model tends to add
+explanations inside string values unless the prompt forbids it.
+
 ## Open
 - Usage percentages (session/weekly): no CLI command found yet. tq reads
   `~/.tq/usage.json` = `{"session_pct": 42, "weekly_pct": 61, "updated_at": <unix seconds>}` and ignores it

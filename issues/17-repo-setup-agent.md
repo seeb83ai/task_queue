@@ -1,6 +1,6 @@
 ---
 title: "Repo setup agent for `tq repo add`"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [07-github-platform]
@@ -14,9 +14,9 @@ blocked_by: [07-github-platform]
 
 ## Acceptance criteria
 
-- [ ] The agent runs with `models.repo_setup` and returns check commands
-- [ ] The user sees the proposal and confirms or edits it before it is written
-- [ ] Fake claude test covers the flow
+- [x] The agent runs with `models.repo_setup` and returns check commands
+- [x] The user sees the proposal and confirms or edits it before it is written
+- [x] Fake claude test covers the flow
 
 ## Blocked by
 

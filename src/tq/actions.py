@@ -262,8 +262,21 @@ def act(db, cfg, task_id, action, **params):
         raise Invalid(str(e)) from e
 
 
-def repo_add(cfg, path):
-    """Detect instance, project and default branch of a local clone; append it to repos.yaml."""
+CHECKS_SCHEMA = {"type": "object", "properties": {"checks": {"type": "array", "items": {"type": "string"}}},
+                 "required": ["checks"]}
+
+
+def propose_checks(cfg, path):
+    """Ask a one-off read-only agent for the repo's check commands."""
+    from importlib.resources import files
+    model, effort = config.model(cfg, "repo_setup")
+    prompt = (files("tq") / "prompts" / "repo_setup.md").read_text()
+    return agents.ask(cfg, cwd=path, prompt=prompt, schema=CHECKS_SCHEMA, model=model, effort=effort)["checks"]
+
+
+def repo_add(cfg, path, confirm_checks=None):
+    """Detect instance, project and default branch of a local clone; append it to repos.yaml.
+    confirm_checks(path) may return a list of check commands to store."""
     from pathlib import Path
 
     from tq import git
@@ -278,6 +291,9 @@ def repo_add(cfg, path):
     instance, project = platforms.match_remote(cfg, remote)
     entry = {"name": path.name, "path": str(path), "instance": instance, "project": project,
              "default_branch": head.removeprefix("origin/")}
+    checks = confirm_checks(path) if confirm_checks else None
+    if checks:
+        entry["checks"] = checks
     entries = (yaml.safe_load(config.repos_file().read_text()) or []) if config.repos_file().exists() else []
     config.repos_file().parent.mkdir(parents=True, exist_ok=True)
     config.repos_file().write_text(yaml.safe_dump(entries + [entry], sort_keys=False))

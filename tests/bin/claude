@@ -41,6 +41,12 @@ elif args[:1] == ["agents"]:
 elif args[:1] == ["stop"]:
     update(lambda d: d[args[1]].pop("status", None))
     print(f"stopped {args[1]}")
+elif "-p" in args:                           # print mode: one structured answer
+    if os.environ.get("FAKE_CLAUDE_FAIL"):
+        print(json.dumps({"is_error": True, "result": os.environ["FAKE_CLAUDE_FAIL"]}))
+    else:
+        print(json.dumps({"is_error": False, "subtype": "success",
+                          "structured_output": json.loads(os.environ.get("FAKE_CLAUDE_STRUCTURED", "{}"))}))
 elif "--bg" in args:
     if os.environ.get("FAKE_CLAUDE_FAIL"):
         print(os.environ["FAKE_CLAUDE_FAIL"])

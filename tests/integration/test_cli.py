@@ -67,11 +67,11 @@ def test_repo_add_writes_repos_file(env, cfg, repo, capsys):
     sh("remote", "set-url", "origin", "git@github.com:acme/api.git", cwd=repo)
     sh("update-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
     sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
-    assert cli.main(["repo", "add", str(repo)]) == 0
+    assert cli.main(["repo", "add", str(repo), "--no-agent"]) == 0
     [entry] = yaml.safe_load((env / "repos.yaml").read_text())
     assert entry == {"name": "api", "path": str(repo), "instance": "github", "project": "acme/api",
                      "default_branch": "main"}
-    assert cli.main(["repo", "add", str(repo)]) == 1      # already added
+    assert cli.main(["repo", "add", str(repo), "--no-agent"]) == 1      # already added
     capsys.readouterr()
     cli.main(["repo", "list"])
     assert "api" in capsys.readouterr().out
@@ -104,3 +104,44 @@ def test_add_plan_mode(env, capsys):
     cli.main(["add", "y"])
     db = store.connect(env / "tq.db")
     assert [store.get_task(db, i)["plan_mode"] for i in (1, 2)] == ["none", "light"]
+
+
+def _clone_with_remote(env, cfg, repo):
+    import yaml
+    from conftest import git as sh
+    cfg["repos"] = []
+    cfg["models"]["repo_setup"] = {"model": "haiku", "effort": "low"}
+    (env / "config.yaml").write_text(yaml.safe_dump(cfg))
+    sh("remote", "set-url", "origin", "git@github.com:acme/api.git", cwd=repo)
+    sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
+
+
+def test_repo_add_with_setup_agent(env, cfg, repo, fake_claude, monkeypatch, capsys):
+    import yaml
+    _clone_with_remote(env, cfg, repo)
+    monkeypatch.setenv("FAKE_CLAUDE_STRUCTURED", '{"checks": ["make lint", "make test"]}')
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli.main(["repo", "add", str(repo)]) == 0
+    [entry] = yaml.safe_load((env / "repos.yaml").read_text())
+    assert entry["checks"] == ["make lint", "make test"]
+    call = next(c for c in fake_claude.calls() if "-p" in c["argv"])
+    assert call["cwd"] == str(repo) and call["argv"][call["argv"].index("--model") + 1] == "haiku"
+
+
+def test_repo_add_edit_checks(env, cfg, repo, fake_claude, monkeypatch):
+    import yaml
+    _clone_with_remote(env, cfg, repo)
+    monkeypatch.setenv("FAKE_CLAUDE_STRUCTURED", '{"checks": ["npm test"]}')
+    answers = iter(["e", "pytest -q", "ruff check .", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    cli.main(["repo", "add", str(repo)])
+    assert yaml.safe_load((env / "repos.yaml").read_text())[0]["checks"] == ["pytest -q", "ruff check ."]
+
+
+def test_repo_add_agent_failure_keeps_going(env, cfg, repo, fake_claude, monkeypatch, capsys):
+    import yaml
+    _clone_with_remote(env, cfg, repo)
+    monkeypatch.setenv("FAKE_CLAUDE_FAIL", "not trusted")
+    assert cli.main(["repo", "add", str(repo), "--yes"]) == 0
+    assert "checks" not in yaml.safe_load((env / "repos.yaml").read_text())[0]
+    assert "not trusted" in capsys.readouterr().err

@@ -38,7 +38,10 @@ def parser():
     rr.add_argument("comment_id")
     rr.add_argument("text")
     rp = sub.add_parser("repo", help="manage repos").add_subparsers(dest="repo_cmd", required=True)
-    rp.add_parser("add", help="add a local clone").add_argument("path")
+    ra = rp.add_parser("add", help="add a local clone")
+    ra.add_argument("path")
+    ra.add_argument("--no-agent", action="store_true", help="skip proposing check commands with an agent")
+    ra.add_argument("--yes", action="store_true", help="accept the proposed checks without asking")
     rp.add_parser("list")
     ls = sub.add_parser("list")
     ls.add_argument("--state")
@@ -85,6 +88,25 @@ def main(argv=None):
         return EXIT_NOT_FOUND
 
 
+def confirm_checks(cfg, path, yes):
+    print("asking an agent for the check commands ...")
+    try:
+        checks = actions.propose_checks(cfg, path)
+    except Exception as e:  # noqa: BLE001 – the repo is still added, just without checks
+        print(f"could not propose checks: {e}", file=sys.stderr)
+        return None
+    print("proposed checks:\n" + "\n".join(f"  {c}" for c in checks or ["(none)"]))
+    if yes:
+        return checks
+    answer = input("use these checks? [Y]es / [n]o / [e]dit: ").strip().lower()
+    if answer.startswith("n"):
+        return None
+    if answer.startswith("e"):
+        print("one command per line, empty line to finish:")
+        return list(iter(lambda: input("> ").strip(), ""))
+    return checks
+
+
 UNIT = """[Unit]
 Description=tq task queue service
 After=network-online.target
@@ -123,7 +145,7 @@ def command(db, cfg, args):
         print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
                           repo=args.repo, cfg=cfg, plan_mode=args.plan))
     elif args.cmd == "repo" and args.repo_cmd == "add":
-        entry = actions.repo_add(cfg, args.path)
+        entry = actions.repo_add(cfg, args.path, None if args.no_agent else lambda p: confirm_checks(cfg, p, args.yes))
         print(f"added {entry['name']}: instance={entry['instance']} project={entry['project']} "
               f"default_branch={entry['default_branch']}" + ("" if entry["instance"] else
               "\nwarning: no instance matches the remote host; set `instance` in repos.yaml"))
