@@ -1,19 +1,11 @@
 """Step 2: plan `new` tasks with a (possibly interactive) background agent."""
-from importlib.resources import files
-from string import Template
-
 from tq import agents, config, git, store
-
-WAITING = "waiting for you: claude attach "
-MAX_FAILURES = 2
+from tq.steps.common import db_file, notes, render, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
 }
 
-
-def db_file(db):
-    return db.execute("PRAGMA database_list").fetchone()[2]
 
 
 def worktree_path(cfg, repo_name, task_id):
@@ -29,10 +21,9 @@ def task_repos(cfg, task):
 
 
 def prompt(db, task, wts, plan_file):
-    notes = [r["text"] for r in db.execute("SELECT text FROM notes WHERE task_id=? ORDER BY id", (task["id"],))]
-    return Template((files("tq") / "prompts" / "plan.md").read_text()).safe_substitute(
-        task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none, idea)", body=task["body"],
-        notes="\n".join(f"- {n}" for n in notes) or "(none)",
+    return render(
+        "plan", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none, idea)", body=task["body"],
+        notes=notes(db, task["id"]),
         repos="\n".join(f"- {name}: {path}" for name, path in wts),
         mode_rule=MODE_RULES.get(task["plan_mode"], MODE_RULES["light"]), plan_file=plan_file)
 
@@ -47,21 +38,6 @@ def start(db, cfg, task, run_id):
         name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort,
         add_dirs=[p for _, p in wts[1:]], prompt=prompt(db, task, wts, wts[0][1] / "TQ_PLAN.md"))
 
-
-def watch(db, run, session):
-    task = store.get_task(db, run["task_id"])
-    if session == "running":
-        if (task["attention"] or "").startswith(WAITING):
-            store.update_task(db, task["id"], attention=None)
-    elif session == "waiting":
-        store.update_task(db, task["id"], attention=WAITING + run["session_id"])
-    else:  # exited / unknown without a submitted plan
-        store.update_run(db, run["id"], result="failed")
-        store.transition(db, task["id"], "new")
-        failures = db.execute("SELECT COUNT(*) FROM runs WHERE task_id=? AND role='plan' AND result='failed'",
-                              (task["id"],)).fetchone()[0]
-        store.update_task(db, task["id"], attention=f"planning failed {failures}x; check `claude agents`"
-                          if failures >= MAX_FAILURES else None)
 
 
 def cleanup(db, cfg):
@@ -82,7 +58,7 @@ def tick(db, cfg):
     sessions = agents.list_sessions() if running else {}
     for run in running:
         if run["session_id"]:
-            watch(db, run, agents.status(run["session_id"], sessions))
+            watch(db, run, agents.status(run["session_id"], sessions), back_state="new")
     cleanup(db, cfg)
 
     free = cfg.get("limits", {}).get("plan", 2) - len(store.running_runs(db, "plan"))

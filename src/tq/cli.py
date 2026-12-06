@@ -25,6 +25,7 @@ def parser():
         if name == "replan":
             sp.add_argument("--reason")
     sub.add_parser("note", help="agent: add a note to the current task").add_argument("text")
+    sub.add_parser("done", help="agent: the current run finished its job")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
     pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
     ls = sub.add_parser("list")
@@ -74,6 +75,8 @@ def command(db, cfg, args):
     if args.cmd == "add":
         print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
                           repo=args.repo, cfg=cfg))
+    elif args.cmd == "done":
+        actions.done(db)
     elif args.cmd == "note":
         actions.note(db, args.text)
     elif args.cmd == "plan":

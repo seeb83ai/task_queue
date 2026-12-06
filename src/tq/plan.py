@@ -52,13 +52,16 @@ def _check_prs(prs, repos, where, problems):
         for d in p.get("depends_on", []):
             if d not in keys:
                 problems.append(f"{where}: PR '{k}' depends on unknown key '{d}'")
+    repo_list = [p.get("repo") for p in prs]
+    for r in sorted({r for r in repo_list if repo_list.count(r) > 1}):
+        problems.append(f"{where}: more than one PR for repo '{r}' (one PR per repo per task)")
     if _cycle({p.get("key"): p.get("depends_on", []) for p in prs}):
         problems.append(f"{where}: cycle in prs depends_on")
 
 
-def parse(text, repos):
-    """Parse and validate. Raises PlanError listing every problem at once."""
-    m = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
+def split(text):
+    """Frontmatter and sections without validation."""
+    m = re.match(r"---\n(.*?)\n---\n?(.*)", text or "", re.S)
     if not m:
         raise PlanError(["missing YAML frontmatter (--- ... ---) at the top"])
     try:
@@ -66,7 +69,13 @@ def parse(text, repos):
     except yaml.YAMLError as e:
         raise PlanError([f"invalid YAML in frontmatter: {e}"]) from e
     sections = {h.strip(): b.strip() for h, b in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", m[2] + "\n", re.S | re.M)}
-    plan = Plan(meta.get("prs") or [], meta.get("subtasks") or [], sections)
+    return Plan(meta.get("prs") or [], meta.get("subtasks") or [], sections)
+
+
+def parse(text, repos):
+    """Parse and validate. Raises PlanError listing every problem at once."""
+    plan = split(text)
+    sections = plan.sections
 
     problems = []
     _check_prs(plan.prs, repos, "prs", problems)

@@ -1,0 +1,144 @@
+"""Step 3: one agent per approved task, then a deterministic check gate, push and draft PRs."""
+import re
+import subprocess
+
+from tq import agents, config, git, platforms, store
+from tq.plan import PlanError, split
+from tq.steps.common import db_file, emit, notes, render, watch
+
+TAIL = 200
+
+
+def branch(cfg, task):
+    key = re.sub(r"[^A-Za-z0-9-]+", "-", (task["ext_ref"] or f"t{task['id']}").removeprefix("file:")).strip("-")
+    slug = re.sub(r"[^a-z0-9]+", "-", task["title"].lower()).strip("-")
+    pattern = cfg.get("workflow", {}).get("branch_pattern", "tq/{key}-{slug}")
+    return pattern.format(key=key, slug=slug)[:60].rstrip("-")
+
+
+def task_prs(db, task_id):
+    return [dict(r) for r in db.execute("SELECT * FROM prs WHERE task_id=? ORDER BY id", (task_id,))]
+
+
+def worktrees(cfg, task, prs):
+    """Branch name and {repo: worktree path} of a task."""
+    name = branch(cfg, task)
+    return name, {pr["repo"]: config.worktrees(cfg) / pr["repo"] / name for pr in prs}
+
+
+def plan_of(task):
+    try:
+        return split(task["plan_md"])
+    except PlanError:
+        return split("---\n---\n" + (task["plan_md"] or ""))
+
+
+def start(db, cfg, task, run_id):
+    prs, repos = task_prs(db, task["id"]), config.repos(cfg)
+    name, paths = worktrees(cfg, task, prs)
+    for repo_name, path in paths.items():
+        r = repos[repo_name]
+        git.worktree(r["path"], path, ref=f"origin/{r.get('default_branch', 'main')}", branch=name, fresh=False)
+    db.executemany("UPDATE prs SET branch=? WHERE id=?", [(name, pr["id"]) for pr in prs])
+    model, effort = config.model(cfg, "implement")
+    model = next((p["model"] for p in plan_of(task).prs if p.get("model")), model)
+    checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
+    first, *rest = paths.values()
+    return agents.start(
+        cfg, cwd=first, run_id=run_id, db=db_file(db), config=config.path(),
+        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort, add_dirs=rest,
+        prompt=render("implement", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none)",
+                      plan=task["plan_md"] or task["body"], notes=notes(db, task["id"]), checks=checks,
+                      worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
+
+
+def run_checks(cfg, task, prs):
+    """Returns None if green, else the failure text (shortened)."""
+    repos = config.repos(cfg)
+    for repo_name, path in worktrees(cfg, task, prs)[1].items():
+        base = f"origin/{repos[repo_name].get('default_branch', 'main')}"
+        if git.commits_ahead(path, base) == 0:
+            return f"{repo_name}: no commits on the branch; commit your work"
+        for cmd in repos[repo_name].get("checks", []):
+            p = subprocess.run(cmd, shell=True, cwd=path, capture_output=True, text=True)
+            if p.returncode:
+                out = (p.stdout + p.stderr).splitlines()[-TAIL:]
+                return f"{repo_name}: `{cmd}` failed (exit {p.returncode}):\n" + "\n".join(out)
+    return None
+
+
+def open_prs(db, cfg, task, prs):
+    (name, paths), repos = worktrees(cfg, task, prs), config.repos(cfg)
+    sections = plan_of(task).sections
+    subtask = next((v for k, v in sections.items() if k.startswith("Subtask ")), "")
+    for pr in prs:
+        r = repos[pr["repo"]]
+        git.push(r["path"], paths[pr["repo"]], name)
+        vcs = platforms.get(cfg, r.get("instance"))
+        title = task["title"] + (f" [{pr['key']}]" if len(prs) > 1 else "")
+        body = (f"Closes {task['ext_ref']}\n\n" if task["ext_ref"] else "") + (sections.get(f"PR {pr['key']}") or subtask)
+        number, url = vcs.open_pr(r.get("project", pr["repo"]), name, r.get("default_branch", "main"), title, body,
+                                  draft=True)
+        db.execute("UPDATE prs SET number=?, url=?, state='draft' WHERE id=?", (number, url, pr["id"]))
+
+
+def finish(db, cfg, run):
+    """The agent called `tq done`: check gate, then push + PRs, or resume with the failure."""
+    task = store.get_task(db, run["task_id"])
+    prs = task_prs(db, task["id"])
+    failure = run_checks(cfg, task, prs)
+    if failure is None:
+        open_prs(db, cfg, task, prs)
+        store.transition(db, task["id"], "in_review")
+        emit(db, cfg, task, "in_review")
+        agents.stop(run["session_id"])
+        return
+    retries = cfg.get("workflow", {}).get("check_retries", 3)
+    if run["attempts"] >= retries:
+        store.update_run(db, run["id"], result="failed")
+        store.update_task(db, task["id"], attention=f"checks failed {retries + 1}x: {failure[:300]}")
+        return
+    store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
+    model, effort = config.model(cfg, "implement")
+    agents.start(cfg, cwd=next(iter(worktrees(cfg, task, prs)[1].values())), run_id=run["id"], db=db_file(db),
+                 config=config.path(), name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model,
+                 effort=effort, resume=run["session_id"],
+                 prompt=f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+
+
+def blocked(db, task_id):
+    return db.execute("""SELECT 1 FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
+                         WHERE d.task_id=? AND b.state!='done'""", (task_id,)).fetchone() is not None
+
+
+def tick(db, cfg):
+    running = store.running_runs(db, "implement")
+    sessions = agents.list_sessions() if running else {}
+    for run in running:
+        if run["session_id"]:
+            watch(db, run, agents.status(run["session_id"], sessions), back_state="approved")
+    for run in db.execute("""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
+                             WHERE r.role='implement' AND r.result='done' AND t.state='implementing'""").fetchall():
+        finish(db, cfg, dict(run))
+
+    free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement"))
+    rows = db.execute("""SELECT t.id FROM tasks t WHERE t.state='approved' AND t.kind='task' AND t.attention IS NULL
+                         AND t.paused=0 AND EXISTS (SELECT 1 FROM prs p WHERE p.task_id=t.id)
+                         ORDER BY t.priority, t.created_at, t.id""").fetchall()
+    for (task_id,) in rows:
+        if free <= 0:
+            break
+        if blocked(db, task_id):
+            continue
+        run_id = store.claim(db, task_id, from_state="approved", to_state="implementing", role="implement")
+        if run_id is None:
+            continue
+        free -= 1
+        task = store.get_task(db, task_id)
+        emit(db, cfg, task, "in_progress")
+        try:
+            store.update_run(db, run_id, session_id=start(db, cfg, task, run_id))
+        except (agents.AgentError, git.GitError, platforms.PlatformError) as e:
+            store.update_run(db, run_id, result="failed")
+            store.transition(db, task_id, "approved")
+            store.update_task(db, task_id, attention=str(e)[:500])

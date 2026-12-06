@@ -95,3 +95,8 @@ subtasks:
 ## Subtask x
 """
     plan.parse(text, REPOS)
+
+
+def test_one_pr_per_repo():
+    text = "---\nprs:\n  - {key: a, repo: api}\n  - {key: b, repo: api}\n---\n## Spec\n## PR a\n## PR b\n"
+    assert "one PR per repo" in errors(text)

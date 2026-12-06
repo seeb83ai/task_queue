@@ -70,6 +70,14 @@ def submit_plan(db, cfg, text):
     store.update_run(db, run["id"], result="done")
 
 
+def done(db):
+    """Agent: the current run finished its job."""
+    run = current_run(db)
+    if run["result"] != "running":
+        raise Invalid(f"run {run['id']} is {run['result']}")
+    store.update_run(db, run["id"], result="done")
+
+
 def note(db, text, task_id=None):
     run = None if task_id else current_run(db)
     db.execute("INSERT INTO notes (task_id, run_id, text, created_at) VALUES (?,?,?,?)",

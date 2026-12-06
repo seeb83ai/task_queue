@@ -4,9 +4,10 @@ import time
 import traceback
 
 from tq import store
-from tq.steps import plan
+from tq.steps import implement, plan
 
-STEPS = [plan.tick]
+# ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
+STEPS = [plan.tick, implement.tick]
 log = logging.getLogger("tq")
 
 

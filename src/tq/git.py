@@ -20,10 +20,13 @@ def run(*args, cwd):
     return p.stdout.strip()
 
 
-def worktree(repo, path, *, ref, branch=None):
-    """Create a fresh worktree at path: detached at ref, or on a new branch from ref."""
+def worktree(repo, path, *, ref, branch=None, fresh=True):
+    """Worktree at path: detached at ref, or on a new branch from ref.
+    fresh=False keeps an existing worktree (and the work in it), e.g. after a daemon restart."""
     repo, path = Path(repo), Path(path)
     with _locks[str(repo)]:
+        if path.exists() and not fresh:
+            return path
         run("fetch", "-q", "origin", cwd=repo)
         if path.exists():
             _remove(repo, path)
@@ -44,3 +47,13 @@ def remove(repo, path):
     with _locks[str(repo)]:
         if Path(path).exists():
             _remove(Path(repo), Path(path))
+
+
+def push(repo, path, branch, *, force=False):
+    """Push a tq branch. force uses --force-with-lease (only ever on our own tq/ branches)."""
+    with _locks[str(Path(repo))]:
+        run("push", "-q", *(["--force-with-lease"] if force else []), "-u", "origin", branch, cwd=path)
+
+
+def commits_ahead(path, base):
+    return int(run("rev-list", "--count", f"{base}..HEAD", cwd=path))

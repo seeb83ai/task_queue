@@ -1,7 +1,8 @@
 """Platform registry: config `type` -> class. A platform implements Tracker and/or Vcs (SPEC §7)."""
+from tq.platforms.fake import Fake
 from tq.platforms.files import Files
 
-REGISTRY = {"files": Files}
+REGISTRY = {"files": Files, "fake": Fake}
 
 
 class PlatformError(RuntimeError):
