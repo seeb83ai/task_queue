@@ -39,3 +39,27 @@ def test_task_detail_and_404(server):
 def test_static(server):
     assert b"<html" in get(server + "/")[2]
     assert get(server + "/dashboard.js")[1].startswith("text/javascript")
+
+
+def post(url, body=None):
+    req = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        return r.status, json.loads(r.read())
+
+
+def test_post_task_and_actions(server):
+    status, body = post(server + "/api/tasks", {"input": "From the dashboard", "priority": "P1"})
+    assert status == 201
+    task = json.loads(get(server + f"/api/tasks/{body['id']}")[2])
+    assert (task["state"], task["priority"], task["source"]) == ("new", "P1", "user")
+
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(server + f"/api/tasks/{body['id']}/accept")
+    assert e.value.code == 400 and "error" in json.loads(e.value.read())
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(server + "/api/tasks/99/accept")
+    assert e.value.code == 404
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(server + "/api/tasks", {"input": ""})
+    assert e.value.code == 400

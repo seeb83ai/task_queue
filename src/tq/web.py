@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
-from tq import store
+from tq import actions, store
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8")}
@@ -44,6 +44,23 @@ def start(db_path, host, port):
                     task = store.get_task(db, int(m[1]))
                     return self.send(200, task) if task else self.send(404, {"error": "not found"})
             self.send(404, {"error": "not found"})
+
+        def do_POST(self):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                with lock:
+                    if self.path == "/api/tasks":
+                        tid = actions.add(db, body.get("input", ""), priority=body.get("priority", "P2"),
+                                          source="user")
+                        return self.send(201, {"id": tid})
+                    if m := re.fullmatch(r"/api/tasks/(\d+)/(\w+)", self.path):
+                        actions.act(db, int(m[1]), m[2])
+                        return self.send(200, store.get_task(db, int(m[1])))
+                self.send(404, {"error": "not found"})
+            except (actions.Invalid, json.JSONDecodeError) as e:
+                self.send(400, {"error": str(e)})
+            except actions.NotFound as e:
+                self.send(404, {"error": str(e)})
 
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.thread = threading.Thread(target=srv.serve_forever, daemon=True)

@@ -17,3 +17,10 @@ test("terminal states other than done are not shown as columns", () => {
   const cols = columns({ tasks: [{ id: 1, state: "rejected" }] });
   assert.equal(cols.flatMap(c => c.tasks).length, 0);
 });
+
+import { actionsFor } from "../../src/tq/static/dashboard.js";
+
+test("proposed tasks offer accept and reject", () => {
+  assert.deepEqual(actionsFor({ state: "proposed" }), ["accept", "reject"]);
+  assert.deepEqual(actionsFor({ state: "new" }), []);
+});

@@ -10,6 +10,7 @@ Development is TDD: every behaviour below starts with a failing test.
 pyproject.toml                 # package "tq", console script "tq", Python >= 3.12
 src/tq/
   cli.py                       # argparse, no logic
+  actions.py                   # user/agent actions shared by cli and web (add, accept, approve, ...)
   config.py                    # load + resolve (repo -> instance -> defaults)
   models.py                    # dataclasses: Ticket, PR, PRStatus, Comment, Plan
   store.py                     # SQLite: schema, migrations, state machine, claim, recovery

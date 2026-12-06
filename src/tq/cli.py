@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from tq import config, store
+from tq import actions, config, store
 
 EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND = 0, 1, 2
 
@@ -16,6 +16,10 @@ def parser():
     a = sub.add_parser("add", help="add an idea or ticket")
     a.add_argument("input")
     a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
+    a.add_argument("--proposed", action="store_true", help="put into the inbox")
+    a.add_argument("--source", help="who proposes it, e.g. producer:deps")
+    for name in actions.ACTIONS:
+        sub.add_parser(name).add_argument("id", type=int)
     ls = sub.add_parser("list")
     ls.add_argument("--state")
     ls.add_argument("--json", action="store_true")
@@ -45,10 +49,21 @@ def main(argv=None):
         return EXIT_OK
 
     db = store.connect(config.db_path(cfg))
+    try:
+        return command(db, args)
+    except actions.Invalid as e:
+        print(e, file=sys.stderr)
+        return EXIT_INVALID
+    except actions.NotFound as e:
+        print(e, file=sys.stderr)
+        return EXIT_NOT_FOUND
+
+
+def command(db, args):
     if args.cmd == "add":
-        title = args.input.strip().splitlines()[0][:120]
-        print(store.add_task(db, title=title, body=args.input, source="user", state="new",
-                             priority=args.priority))
+        print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source))
+    elif args.cmd in actions.ACTIONS:
+        actions.act(db, args.id, args.cmd)
     elif args.cmd == "list":
         tasks = store.list_tasks(db, args.state)
         if args.json:

@@ -1,6 +1,6 @@
 ---
 title: "Inbox: proposed tasks, accept and reject"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [01-walking-skeleton]
@@ -14,11 +14,11 @@ Tasks from agents and producers start in `proposed`. The user accepts or rejects
 
 ## Acceptance criteria
 
-- [ ] `tq add <text> --proposed --source S` creates a `proposed` task; with `TQ_RUN_ID` set, source is `agent:<run_id>`
-- [ ] A second `--proposed` with the same source and title while the first is open is rejected (exit 1)
-- [ ] `tq accept|reject <id>` and `POST /api/tasks/{id}/accept|reject` move the task to `new` / `rejected`
-- [ ] The dashboard shows an inbox with accept/reject buttons; the input field on top adds tasks as `new`
-- [ ] Unit, JS unit and e2e tests cover the flow
+- [x] `tq add <text> --proposed --source S` creates a `proposed` task; with `TQ_RUN_ID` set, source is `agent:<run_id>`
+- [x] A second `--proposed` with the same source and title while the first is open is rejected (exit 1)
+- [x] `tq accept|reject <id>` and `POST /api/tasks/{id}/accept|reject` move the task to `new` / `rejected`
+- [x] The dashboard shows an inbox with accept/reject buttons; the input field on top adds tasks as `new`
+- [x] Unit, JS unit and e2e tests cover the flow
 
 ## Blocked by
 

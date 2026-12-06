@@ -1,0 +1,58 @@
+import pytest
+
+from tq import actions, store
+
+
+@pytest.fixture
+def db(tmp_path):
+    return store.connect(tmp_path / "t.db")
+
+
+def test_add_user_idea_is_new(db):
+    tid = actions.add(db, "Rate limiting\n\nmore text")
+    t = store.get_task(db, tid)
+    assert (t["state"], t["source"], t["title"], t["body"]) == ("new", "user", "Rate limiting", "Rate limiting\n\nmore text")
+
+
+def test_add_proposed(db):
+    t = store.get_task(db, actions.add(db, "Bump httpx", proposed=True, source="producer:deps"))
+    assert (t["state"], t["source"]) == ("proposed", "producer:deps")
+
+
+def test_proposed_from_agent_uses_run_id(db, monkeypatch):
+    monkeypatch.setenv("TQ_RUN_ID", "7")
+    t = store.get_task(db, actions.add(db, "SQL injection in X", proposed=True))
+    assert t["source"] == "agent:7"
+
+
+def test_proposed_dedup_while_open(db):
+    actions.add(db, "Bump httpx", proposed=True, source="producer:deps")
+    with pytest.raises(actions.Invalid):
+        actions.add(db, "Bump httpx", proposed=True, source="producer:deps")
+    actions.add(db, "Bump httpx", proposed=True, source="producer:other")  # other source is fine
+
+
+def test_dedup_ignores_closed(db):
+    tid = actions.add(db, "Bump httpx", proposed=True, source="p")
+    actions.act(db, tid, "reject")
+    actions.add(db, "Bump httpx", proposed=True, source="p")
+
+
+def test_accept_reject(db):
+    a = actions.add(db, "a", proposed=True, source="p")
+    b = actions.add(db, "b", proposed=True, source="p")
+    actions.act(db, a, "accept")
+    actions.act(db, b, "reject")
+    assert store.get_task(db, a)["state"] == "new"
+    assert store.get_task(db, b)["state"] == "rejected"
+    with pytest.raises(actions.Invalid):
+        actions.act(db, a, "accept")  # new -> new is not allowed
+    with pytest.raises(actions.NotFound):
+        actions.act(db, 99, "accept")
+    with pytest.raises(actions.Invalid):
+        actions.act(db, a, "explode")
+
+
+def test_empty_input_is_invalid(db):
+    with pytest.raises(actions.Invalid):
+        actions.add(db, "   ")

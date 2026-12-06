@@ -32,3 +32,12 @@ def test_init_keeps_existing_config(env, capsys):
     (env / "config.yaml").write_text("service: {}\n")
     run(capsys, "init")
     assert (env / "config.yaml").read_text() == "service: {}\n"
+
+
+def test_inbox(env, capsys):
+    run(capsys, "add", "Bump httpx", "--proposed", "--source", "producer:deps")
+    assert run(capsys, "add", "Bump httpx", "--proposed", "--source", "producer:deps")[0] == 1
+    assert run(capsys, "accept", "1")[0] == 0
+    assert json.loads(run(capsys, "show", "1", "--json")[1])["state"] == "new"
+    assert run(capsys, "reject", "1")[0] == 1   # new -> rejected not allowed
+    assert run(capsys, "accept", "9")[0] == 2
