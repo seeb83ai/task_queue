@@ -1,12 +1,19 @@
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_real_usage(monkeypatch):
+    """Never ask the real `claude` for the user's subscription usage."""
+    from tq import usage
+    monkeypatch.setattr(usage, "_cache", None)
+    monkeypatch.setattr(usage, "_read", lambda: "")
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     """Isolated config + DB for one test."""
     monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "config.yaml"))
     monkeypatch.setenv("TQ_DB", str(tmp_path / "tq.db"))
-    monkeypatch.setenv("TQ_USAGE_FILE", str(tmp_path / "usage.json"))   # never read the user's real usage
     return tmp_path
 
 
