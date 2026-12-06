@@ -72,3 +72,19 @@ def test_priority_retry_cancel(db):
     assert db.execute("SELECT fix_rounds FROM prs WHERE id=?", (pr,)).fetchone()[0] == 0
     actions.act(db, {}, tid, "cancel")
     assert store.get_task(db, tid)["state"] == "cancelled"
+
+
+def test_current_run_from_session_file(db, tmp_path, monkeypatch):
+    """claude --bg sessions run in Claude's background service and do not get our env;
+    the run id comes from .tq-run in the session folder (found from any subfolder)."""
+    tid = actions.add(db, "x")
+    run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
+    session = tmp_path / "plan-1"
+    (session / "repo" / "src").mkdir(parents=True)
+    (session / ".tq-run").write_text(str(run))
+    monkeypatch.delenv("TQ_RUN_ID", raising=False)
+    monkeypatch.chdir(session / "repo" / "src")
+    assert actions.current_run(db)["id"] == run
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(actions.Invalid):
+        actions.current_run(db)

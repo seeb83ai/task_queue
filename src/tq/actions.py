@@ -23,7 +23,7 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
     if not text:
         raise Invalid("input is empty")
     if source is None:
-        run_id = os.environ.get("TQ_RUN_ID")
+        run_id = run_id_here()
         source = f"agent:{run_id}" if run_id else "user"
     state = "proposed" if proposed else "new"
     plan_mode = plan_mode or (cfg or {}).get("workflow", {}).get("plan_mode", "light")
@@ -91,8 +91,22 @@ def link(db, cfg, task, t):
                 store.update_task(db, task["id"], error=f"tracker event blocked: {e}"[:500])
 
 
+RUN_FILE = ".tq-run"
+
+
+def run_id_here():
+    """TQ_RUN_ID, else .tq-run in the current folder or a parent (the agent's session folder)."""
+    if os.environ.get("TQ_RUN_ID"):
+        return int(os.environ["TQ_RUN_ID"])
+    from pathlib import Path
+    for d in [Path.cwd(), *Path.cwd().parents]:
+        if (d / RUN_FILE).is_file():
+            return int((d / RUN_FILE).read_text().strip())
+    return 0
+
+
 def current_run(db):
-    run = store.get_run(db, int(os.environ.get("TQ_RUN_ID") or 0))
+    run = store.get_run(db, run_id_here())
     if not run:
         raise Invalid("TQ_RUN_ID does not name a run; agent commands only work inside a tq session")
     return run

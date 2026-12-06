@@ -132,3 +132,12 @@ def test_auto_approve(env, cfg, fake_claude):
     tid = store.add_task(db, title="Auto", body="b", source="user", state="new", plan_mode="none", repo="api")
     plan_step.tick(db, cfg)
     assert store.get_task(db, tid)["state"] == "approved"
+
+
+def test_session_folder_names_the_run(env, cfg, fake_claude):
+    db = store.connect(env / "tq.db")
+    store.add_task(db, title="t", source="user", state="new")
+    fake_claude.behave("sleep 5")
+    plan_step.tick(db, cfg)
+    [run] = store.list_table(db, "runs")
+    assert (env / "wt" / "plan-1" / ".tq-run").read_text() == str(run["id"])

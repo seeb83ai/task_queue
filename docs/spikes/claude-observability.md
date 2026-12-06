@@ -41,6 +41,15 @@ Trust is inherited by plain subdirectories, **but not by a git worktree inside a
 `structured_output`, errors set `is_error`. Used by `tq repo add` (read-only tools only). The model tends to add
 explanations inside string values unless the prompt forbids it.
 
+### Environment of background sessions (live test, 2026-12-06)
+`claude --bg` hands the session to Claude's background service. The session does **not** get the environment
+of the process that ran `claude --bg`. Consequences:
+- `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. Fix: `.tq-run` in the session folder.
+- **Removing tokens from the environment has no effect**: agents see the background service's environment.
+  `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
+  GitHub. Not solved yet: options are running the background service without tokens, a sandbox, or keeping `gh`
+  and other credentialed tools off the allowlist (the denylist alone is not enough).
+
 ## Open
 - Usage percentages (session/weekly): no CLI command found yet. tq reads
   `~/.tq/usage.json` = `{"session_pct": 42, "weekly_pct": 61, "updated_at": <unix seconds>}` and ignores it

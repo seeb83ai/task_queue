@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 SECRET = re.compile(r".*_(TOKEN|SECRET|KEY)$")
 KEEP = ("ANTHROPIC_", "CLAUDE_")
@@ -51,7 +52,11 @@ def map_status(entry):
 
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
-    """Start (or resume) a background session; returns the short session id."""
+    """Start (or resume) a background session; returns the short session id.
+    claude --bg runs the session in Claude's background service, which does not inherit our
+    environment, so the run id also goes into .tq-run in the session folder."""
+    # ponytail: one run file per session folder; two parallel PR fixes of one multi-repo task share it
+    (Path(cwd) / ".tq-run").write_text(str(run_id))
     p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, run_id=run_id, db=db, config=config),
                        capture_output=True, text=True)
     return parse_id(p.stdout + p.stderr)
