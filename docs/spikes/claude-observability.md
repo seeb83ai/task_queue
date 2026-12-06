@@ -1,0 +1,41 @@
+# Spike: Claude Code observability (issue 02)
+
+Tested with Claude Code v2.1.337, on a Pro subscription, 2026-12-06.
+
+## Findings so far
+
+### Starting a background session
+`claude --bg -n NAME --model M "prompt"` prints:
+```
+Starting background service…
+backgrounded · 270c0c03 · tq-probe
+  claude agents             list sessions
+  ...
+```
+The short id is on the line `backgrounded · <id> · <name>`. `--resume`, `attach`, `logs`, `stop` and `rm` take that id.
+
+### Workspace trust
+`claude --bg` refuses an untrusted directory:
+`Workspace not trusted. Run \`claude\` in <dir> once and accept the trust prompt, then retry.`
+Trust is inherited by subdirectories. **Setup step:** run `claude` once in `~/.tq/worktrees` and accept the prompt. `tq init` prints this hint. A start that fails this way sets `needs_user`.
+
+### Session list: `claude agents --json --all`
+```json
+{"pid": 7333, "id": "270c0c03", "cwd": "...", "kind": "background", "startedAt": 1796592465309,
+ "sessionId": "270c0c03-02ea-...", "name": "tq-probe", "status": "idle", "state": "done"}
+```
+| Observed | Meaning | `agents.status` |
+|---|---|---|
+| `status: busy` | the agent is working | `running` |
+| `status: idle` | the turn ended, and the session waits for input | `waiting` |
+| no `status` (after `claude stop` or exit) | no live process | `exited` |
+| id not listed | unknown or removed | `unknown` |
+
+**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`. The conversation stays available for `--resume`. tq never calls `claude rm`.
+
+### Logs
+`claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
+
+## Open
+- Usage percentages (session/weekly): no CLI command found yet.
+- Context size of a session for the resume-or-fresh decision.

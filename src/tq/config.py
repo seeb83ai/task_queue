@@ -19,3 +19,17 @@ def load():
 
 def db_path(cfg):
     return Path(os.environ.get("TQ_DB") or cfg.get("service", {}).get("db", "~/.tq/tq.db")).expanduser()
+
+
+def repos(cfg):
+    """Configured repos by name, with expanded paths."""
+    return {r["name"]: {**r, "path": Path(r["path"]).expanduser()} for r in cfg.get("repos") or []}
+
+
+def worktrees(cfg):
+    return Path(cfg.get("service", {}).get("worktrees", "~/.tq/worktrees")).expanduser()
+
+
+def model(cfg, role):
+    m = cfg.get("models", {}).get(role, {})
+    return m.get("model", "sonnet"), m.get("effort", "medium")

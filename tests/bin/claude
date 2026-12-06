@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Fake `claude` CLI for tests. Mirrors the real output formats (docs/spikes/claude-observability.md).
+
+State lives in $FAKE_CLAUDE_HOME/sessions.json; every call is appended to calls.jsonl.
+A --bg session runs $FAKE_CLAUDE_BEHAVIOR (a shell snippet) in its cwd with FAKE_PROMPT set,
+then turns idle. FAKE_CLAUDE_FAIL makes --bg fail with that message.
+"""
+import fcntl
+import json
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+home = Path(os.environ["FAKE_CLAUDE_HOME"])
+home.mkdir(parents=True, exist_ok=True)
+db = home / "sessions.json"
+
+
+def update(fn):
+    with open(home / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(db.read_text()) if db.exists() else {}
+        result = fn(data)
+        db.write_text(json.dumps(data))
+        return result
+
+
+args = sys.argv[1:]
+with open(home / "calls.jsonl", "a") as f:
+    f.write(json.dumps({"argv": args, "cwd": os.getcwd(),
+                        "env": {k: v for k, v in os.environ.items() if k.startswith("TQ_") or k.endswith("_TOKEN")}}) + "\n")
+
+if args[:1] == ["_run"]:                      # internal: run behaviour, then go idle
+    sid = args[1]
+    subprocess.run(os.environ.get("FAKE_CLAUDE_BEHAVIOR", "true"), shell=True)
+    update(lambda d: d[sid].update(status="idle", state="done") if d[sid].get("status") else None)
+elif args[:1] == ["agents"]:
+    print(json.dumps(update(lambda d: [{"id": k, **v} for k, v in d.items()])))
+elif args[:1] == ["stop"]:
+    update(lambda d: d[args[1]].pop("status", None))
+    print(f"stopped {args[1]}")
+elif "--bg" in args:
+    if os.environ.get("FAKE_CLAUDE_FAIL"):
+        print(os.environ["FAKE_CLAUDE_FAIL"])
+        sys.exit(1)
+    name = args[args.index("-n") + 1]
+    sid = args[args.index("--resume") + 1] if "--resume" in args else secrets.token_hex(4)
+    update(lambda d: d.update({sid: {"name": name, "cwd": os.getcwd(), "kind": "background",
+                                      "status": "busy", "state": "working"}}))
+    env = {**os.environ, "FAKE_PROMPT": args[-1], "FAKE_SESSION": sid}
+    subprocess.Popen([sys.argv[0], "_run", sid], env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"Starting background service…\nbackgrounded · {sid} · {name}")
+else:
+    sys.exit(f"fake claude: unsupported args {args}")

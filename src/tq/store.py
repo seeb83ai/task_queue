@@ -138,3 +138,44 @@ def transition(db, task_id, to):
     if to not in allowed:
         raise InvalidTransition(f"task {task_id}: {task['state']} -> {to}")
     db.execute("UPDATE tasks SET state=?, updated_at=? WHERE id=?", (to, now(), task_id))
+
+
+def claim(db, task_id, *, from_state, to_state, role, pr_id=None):
+    """Atomically move a task into a step and create its run. Returns run id, or None if taken."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        task = get_task(db, task_id)
+        busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running'", (task_id,)).fetchone()
+        if task["state"] != from_state or busy:
+            db.execute("ROLLBACK")
+            return None
+        if to_state != from_state:
+            transition(db, task_id, to_state)
+        run_id = db.execute("INSERT INTO runs (task_id, pr_id, role, started_at) VALUES (?,?,?,?)",
+                            (task_id, pr_id, role, now())).lastrowid
+        db.execute("COMMIT")
+        return run_id
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+
+
+def get_run(db, run_id):
+    row = db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def running_runs(db, role=None):
+    sql = "SELECT * FROM runs WHERE result='running'" + (" AND role=?" if role else "") + " ORDER BY id"
+    return [dict(r) for r in db.execute(sql, (role,) if role else ())]
+
+
+def update_run(db, run_id, **fields):
+    if fields.get("result") and fields["result"] != "running":
+        fields.setdefault("ended_at", now())
+    db.execute(f"UPDATE runs SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), run_id))
+
+
+def update_task(db, task_id, **fields):
+    fields["updated_at"] = now()
+    db.execute(f"UPDATE tasks SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), task_id))

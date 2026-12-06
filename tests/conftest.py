@@ -7,3 +7,79 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "config.yaml"))
     monkeypatch.setenv("TQ_DB", str(tmp_path / "tq.db"))
     return tmp_path
+
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+BIN = Path(__file__).parent / "bin"
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A clone of a bare origin with one commit on main."""
+    origin, clone = tmp_path / "origin.git", tmp_path / "api"
+    git("init", "-q", "--bare", "-b", "main", str(origin))
+    git("clone", "-q", str(origin), str(clone))
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        git("config", k, v, cwd=clone)
+    (clone / "README.md").write_text("hello\n")
+    git("add", ".", cwd=clone)
+    git("commit", "-qm", "init", cwd=clone)
+    git("push", "-q", "origin", "main", cwd=clone)
+    return clone
+
+
+@pytest.fixture
+def fake_claude(env, monkeypatch):
+    """Put the fake claude and the venv's tq first on PATH; returns a helper object."""
+    home = env / "fake-claude"
+    monkeypatch.setenv("FAKE_CLAUDE_HOME", str(home))
+    monkeypatch.setenv("PATH", f"{BIN}:{Path(sys.executable).parent}:" + __import__("os").environ["PATH"])
+
+    class Fake:
+        def behave(self, script):
+            monkeypatch.setenv("FAKE_CLAUDE_BEHAVIOR", script)
+
+        def calls(self):
+            p = home / "calls.jsonl"
+            return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+        def sessions(self):
+            p = home / "sessions.json"
+            return json.loads(p.read_text()) if p.exists() else {}
+
+        def wait_idle(self, timeout=10):
+            end = time.time() + timeout
+            while time.time() < end:
+                if all(s.get("status") != "busy" for s in self.sessions().values()):
+                    return
+                time.sleep(0.05)
+            raise TimeoutError(self.sessions())
+
+    return Fake()
+
+
+@pytest.fixture
+def cfg(env, repo):
+    """Minimal config with one repo; also written to TQ_CONFIG for agent-side `tq` calls."""
+    c = {
+        "service": {"worktrees": str(env / "wt")},
+        "limits": {"plan": 2, "implement": 5, "review": 3},
+        "models": {"plan": {"model": "opus", "effort": "high"}},
+        "agents": {"permission_mode": "acceptEdits", "allowed_tools": ["Bash(tq *)"],
+                   "disallowed_tools": ["Bash(git push*)"]},
+        "instances": {"github": {"type": "github", "token_env": "GITHUB_TOKEN"}},
+        "repos": [{"name": "api", "path": str(repo), "default_branch": "main"}],
+    }
+    (env / "config.yaml").write_text(yaml.safe_dump(c))
+    return c

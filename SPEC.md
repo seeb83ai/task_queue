@@ -225,7 +225,7 @@ def remove(path: Path, delete_branch=False) -> None
 
 # agents.py
 def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str) -> str
-def status(session_id: str) -> Literal["running","waiting","exited","unknown"]
+def status(session_id: str) -> Literal["running","waiting","exited","unknown"]   # waiting = turn ended, session idle
 def resume(session_id: str, message: str) -> None
 def stop(session_id: str) -> None
 def list_sessions() -> dict[str, str]           # session_id -> status, from `claude agents --json`
@@ -235,7 +235,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg -n NAME --model M --effort E --permission-mode P --allowed-tools ... --disallowed-tools ... --append-system-prompt PROMPT --add-dir ...`, with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Session states: `docs/spikes/claude-observability.md`, with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 

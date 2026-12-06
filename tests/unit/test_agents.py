@@ -1,0 +1,54 @@
+import pytest
+
+from tq import agents
+
+CFG = {
+    "agents": {"permission_mode": "acceptEdits", "allowed_tools": ["Bash(tq *)", "Bash(git add*)"],
+               "disallowed_tools": ["Bash(git push*)"]},
+    "instances": {"gl": {"token_env": "GL_CORP"}, "jira": {"token_env": "J1", "user_env": "J_USER"}},
+}
+
+
+def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
+    argv = agents.command(CFG, name="tq#1 plan · x", prompt="do it", model="opus", effort="high",
+                          add_dirs=[tmp_path / "a", tmp_path / "b"])
+    assert argv[:2] == ["claude", "--bg"]
+    assert argv[argv.index("--model") + 1] == "opus"
+    assert argv[argv.index("--effort") + 1] == "high"
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    assert argv[argv.index("--allowed-tools") + 1] == "Bash(tq *),Bash(git add*)"
+    assert argv[argv.index("--disallowed-tools") + 1] == "Bash(git push*)"
+    assert argv.count("--add-dir") == 2
+    assert argv[-3:] == ["-n", "tq#1 plan · x", "do it"]
+
+
+def test_resume_command():
+    argv = agents.command(CFG, name="n", prompt="checks failed", model="m", effort="e", resume="ab12")
+    assert argv[argv.index("--resume") + 1] == "ab12"
+
+
+def test_env_strips_secrets_and_sets_tq_vars(monkeypatch):
+    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY", "HOME_DIR"):
+        monkeypatch.setenv(k, "x")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "keep")
+    env = agents.environment(CFG, run_id=5, db="/d.db", config="/c.yaml")
+    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY"):
+        assert k not in env
+    assert env["HOME_DIR"] == "x" and env["ANTHROPIC_API_KEY"] == "keep"
+    assert (env["TQ_RUN_ID"], env["TQ_DB"], env["TQ_CONFIG"]) == ("5", "/d.db", "/c.yaml")
+
+
+def test_parse_start_output():
+    out = "Starting background service…\nbackgrounded · 270c0c03 · tq-probe\n  claude agents  list"
+    assert agents.parse_id(out) == "270c0c03"
+    with pytest.raises(agents.AgentError, match="not trusted"):
+        agents.parse_id("Workspace not trusted. Run `claude` in /x once")
+
+
+@pytest.mark.parametrize("entry,expected", [
+    ({"id": "a", "status": "busy"}, "running"),
+    ({"id": "a", "status": "idle", "state": "done"}, "waiting"),
+    ({"id": "a", "state": "done"}, "exited"),
+])
+def test_status_mapping(entry, expected):
+    assert agents.map_status(entry) == expected

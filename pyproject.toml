@@ -19,3 +19,4 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 markers = ["live: needs real services (deselected by default)"]
 addopts = "-m 'not live'"
+filterwarnings = ["ignore::pytest.PytestRemovedIn10Warning"]  # from pytest-base-url, not our code

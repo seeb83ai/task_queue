@@ -41,3 +41,18 @@ def test_inbox(env, capsys):
     assert json.loads(run(capsys, "show", "1", "--json")[1])["state"] == "new"
     assert run(capsys, "reject", "1")[0] == 1   # new -> rejected not allowed
     assert run(capsys, "accept", "9")[0] == 2
+
+
+def test_plan_submit_validation(env, cfg, capsys, monkeypatch):
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="planning")
+    run_id = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
+    monkeypatch.setenv("TQ_RUN_ID", str(run_id))
+    bad = env / "bad.md"; bad.write_text("---\nprs: [{key: a, repo: nope}]\n---\n")
+    code = cli.main(["plan", "submit", str(bad)])
+    err = capsys.readouterr().err
+    assert code == 1 and "unknown repo 'nope'" in err and "missing section '## Spec'" in err
+    good = env / "good.md"; good.write_text("---\nprs: [{key: a, repo: api}]\n---\n## Spec\n## PR a\n")
+    assert cli.main(["plan", "submit", str(good)]) == 0
+    assert store.get_task(db, tid)["state"] == "planned"

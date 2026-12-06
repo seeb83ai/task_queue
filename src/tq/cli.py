@@ -16,10 +16,13 @@ def parser():
     a = sub.add_parser("add", help="add an idea or ticket")
     a.add_argument("input")
     a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
+    a.add_argument("--repo", help="target repo name")
     a.add_argument("--proposed", action="store_true", help="put into the inbox")
     a.add_argument("--source", help="who proposes it, e.g. producer:deps")
     for name in actions.ACTIONS:
         sub.add_parser(name).add_argument("id", type=int)
+    pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
+    pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
     ls = sub.add_parser("list")
     ls.add_argument("--state")
     ls.add_argument("--json", action="store_true")
@@ -39,18 +42,22 @@ def main(argv=None):
             p.write_text(config.EXAMPLE.read_text())
         store.connect(config.db_path(cfg))
         print(f"config: {p}\ndb: {config.db_path(cfg)}")
+        print(f"once: run `claude` in {config.worktrees(cfg)} and accept the trust prompt (agents work there)")
+        config.worktrees(cfg).mkdir(parents=True, exist_ok=True)
         return EXIT_OK
     if args.cmd == "serve":
         from tq import web
         svc = cfg.get("service", {}).get("dashboard", {})
         host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
+        from tq import daemon
         print(f"dashboard: http://{host}:{port}")
-        web.start(config.db_path(cfg), host, port).thread.join()
+        web.start(config.db_path(cfg), host, port)
+        daemon.run(config.db_path(cfg), cfg)
         return EXIT_OK
 
     db = store.connect(config.db_path(cfg))
     try:
-        return command(db, args)
+        return command(db, cfg, args)
     except actions.Invalid as e:
         print(e, file=sys.stderr)
         return EXIT_INVALID
@@ -59,9 +66,13 @@ def main(argv=None):
         return EXIT_NOT_FOUND
 
 
-def command(db, args):
+def command(db, cfg, args):
     if args.cmd == "add":
-        print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source))
+        print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
+                          repo=args.repo))
+    elif args.cmd == "plan":
+        actions.submit_plan(db, cfg, open(args.file).read())
+        print("plan accepted")
     elif args.cmd in actions.ACTIONS:
         actions.act(db, args.id, args.cmd)
     elif args.cmd == "list":

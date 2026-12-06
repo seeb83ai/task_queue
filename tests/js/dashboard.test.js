@@ -24,3 +24,12 @@ test("proposed tasks offer accept and reject", () => {
   assert.deepEqual(actionsFor({ state: "proposed" }), ["accept", "reject"]);
   assert.deepEqual(actionsFor({ state: "new" }), []);
 });
+
+import { badges } from "../../src/tq/static/dashboard.js";
+
+test("badges show running agent and attention", () => {
+  const state = { runs: [{ task_id: 1, role: "plan", result: "running" }] };
+  assert.deepEqual(badges(state, { id: 1 }), [{ kind: "run", text: "plan" }]);
+  assert.deepEqual(badges(state, { id: 2, attention: "waiting" }), [{ kind: "attention", text: "waiting" }]);
+  assert.deepEqual(badges(state, { id: 3 }), []);
+});

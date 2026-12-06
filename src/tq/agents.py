@@ -1,0 +1,69 @@
+"""The only module that knows the `claude` CLI. Formats: docs/spikes/claude-observability.md."""
+import json
+import os
+import re
+import subprocess
+
+SECRET = re.compile(r".*_(TOKEN|SECRET|KEY)$")
+KEEP = ("ANTHROPIC_", "CLAUDE_")
+
+
+class AgentError(RuntimeError):
+    pass
+
+
+def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
+    a = cfg.get("agents", {})
+    argv = ["claude", "--bg", "--model", model, "--effort", effort,
+            "--permission-mode", a.get("permission_mode", "acceptEdits")]
+    if resume:
+        argv += ["--resume", resume]
+    if a.get("allowed_tools"):
+        argv += ["--allowed-tools", ",".join(a["allowed_tools"])]
+    if a.get("disallowed_tools"):
+        argv += ["--disallowed-tools", ",".join(a["disallowed_tools"])]
+    for d in add_dirs:
+        argv += ["--add-dir", str(d)]
+    # -n takes exactly one value, so the prompt after it cannot be swallowed by a variadic flag
+    return argv + ["-n", name, prompt]
+
+
+def environment(cfg, *, run_id, db, config):
+    named = {v for inst in cfg.get("instances", {}).values() for k, v in inst.items() if k.endswith("_env")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in named and (k.startswith(KEEP) or not SECRET.match(k))}
+    return env | {"TQ_RUN_ID": str(run_id), "TQ_DB": str(db), "TQ_CONFIG": str(config)}
+
+
+def parse_id(output):
+    m = re.search(r"^backgrounded · ([0-9a-f]+) · ", output, re.M)
+    if not m:
+        raise AgentError(output.strip() or "claude --bg printed no session id")
+    return m[1]
+
+
+def map_status(entry):
+    return {"busy": "running", "idle": "waiting"}.get(entry.get("status"), "exited")
+
+
+def start(cfg, *, cwd, run_id, db, config, **kw):
+    """Start (or resume) a background session; returns the short session id."""
+    p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, run_id=run_id, db=db, config=config),
+                       capture_output=True, text=True)
+    return parse_id(p.stdout + p.stderr)
+
+
+def list_sessions():
+    p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
+    try:
+        return {e["id"]: map_status(e) for e in json.loads(p.stdout)}
+    except (json.JSONDecodeError, KeyError) as e:
+        raise AgentError(f"claude agents --json: {p.stdout[:200]} {p.stderr[:200]}") from e
+
+
+def status(session_id, sessions=None):
+    return (sessions if sessions is not None else list_sessions()).get(session_id, "unknown")
+
+
+def stop(session_id):
+    subprocess.run(["claude", "stop", session_id], capture_output=True)

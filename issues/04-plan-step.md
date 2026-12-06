@@ -1,6 +1,6 @@
 ---
 title: "Plan step (light) with a fake claude"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [01-walking-skeleton]
@@ -16,12 +16,12 @@ Includes `agents.py` (`start`, `status`, `resume`, `stop`, `list_sessions`, comm
 
 ## Acceptance criteria
 
-- [ ] A `new` task is claimed (run row with `session_id`) up to `limits.plan` in parallel
-- [ ] The planning session runs in a detached worktree on `origin/<default>`, never in the user's checkout
-- [ ] `agents.start` removes token variables from the environment and sets `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG` (unit test on the built command and env)
-- [ ] `tq plan submit` reports every validation error at once (exit 1); a valid plan moves the task to `planned` and stores `plan_md`
-- [ ] A session that ends without a valid submit is retried once, then the task gets `needs_user`
-- [ ] The dashboard shows the plan run and the `planned` task
+- [x] A `new` task is claimed (run row with `session_id`) up to `limits.plan` in parallel
+- [x] The planning session runs in a detached worktree on `origin/<default>`, never in the user's checkout
+- [x] `agents.start` removes token variables from the environment and sets `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG` (unit test on the built command and env)
+- [x] `tq plan submit` reports every validation error at once (exit 1); a valid plan moves the task to `planned` and stores `plan_md`
+- [x] A session that ends without a valid submit is retried once, then the task gets `needs_user`
+- [x] The dashboard shows the plan run and the `planned` task
 
 ## Blocked by
 
