@@ -57,3 +57,22 @@ def push(repo, path, branch, *, force=False):
 
 def commits_ahead(path, base):
     return int(run("rev-list", "--count", f"{base}..HEAD", cwd=path))
+
+
+def rebase(repo, path, onto):
+    """Fetch and rebase the worktree onto `onto`. Returns [] on success, else the conflicted files
+    (the rebase is left in progress for an agent)."""
+    with _locks[str(Path(repo))]:
+        run("fetch", "-q", "origin", cwd=repo)
+    p = subprocess.run(["git", "rebase", onto], cwd=path, capture_output=True, text=True)
+    if p.returncode == 0:
+        return []
+    files = run("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
+    if not files:
+        raise GitError(f"git rebase {onto}: {p.stderr.strip()}")
+    return files
+
+
+def rebase_in_progress(path):
+    return any((Path(path) / run("rev-parse", "--git-path", d, cwd=path)).exists()
+               for d in ("rebase-merge", "rebase-apply"))

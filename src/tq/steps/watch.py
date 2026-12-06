@@ -48,7 +48,13 @@ def finish_fix(db, cfg, run):
     """The fix agent called `tq done`: push and count the round."""
     pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
     repo = config.repos(cfg)[pr["repo"]]
-    git.push(repo["path"], worktree(cfg, pr), pr["branch"], force=run["role"] == "fix_rebase")
+    wt = worktree(cfg, pr)
+    if git.rebase_in_progress(wt):
+        store.update_run(db, run["id"], result="failed")
+        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
+        agents.stop(run["session_id"])
+        return
+    git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase")
     db.execute("UPDATE prs SET fix_rounds=fix_rounds+1 WHERE id=?", (pr["id"],))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"])
@@ -68,6 +74,9 @@ def poll(db, cfg, pr):
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
+    if st.behind or st.conflict:
+        rebase(db, cfg, pr, repo, max_rounds)
+        return
     if st.ci == "red":
         if pr["fix_rounds"] >= max_rounds:
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, CI still red")
@@ -95,6 +104,19 @@ def poll(db, cfg, pr):
     mergeable = (st.ci in ("green", "none") and not st.draft and st.approvals >= inst.get("required_approvals", 1)
                  and not st.changes_requested and st.open_threads == 0)
     db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable else "ready", pr["id"]))
+
+
+def rebase(db, cfg, pr, repo, max_rounds):
+    """Deterministic rebase + force push; only a conflict needs an agent."""
+    wt = worktree(cfg, pr)
+    conflicts = git.rebase(repo["path"], wt, f"origin/{repo.get('default_branch', 'main')}")
+    if not conflicts:
+        git.push(repo["path"], wt, pr["branch"], force=True)
+    elif pr["fix_rounds"] >= max_rounds:
+        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, rebase conflict")
+    elif free_review_slots(db, cfg) > 0:
+        start_fix(db, cfg, pr, "fix_rebase", {"conflicts": "\n".join(f"- {f}" for f in conflicts),
+                                              "onto": f"origin/{repo.get('default_branch', 'main')}"})
 
 
 def wanted(db, instance, inst, c):

@@ -1,6 +1,6 @@
 ---
 title: "Watch step: rebase and conflict agent"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [08-watch-ci]
@@ -14,9 +14,9 @@ When a PR branch is behind the default branch, the service rebases it determinis
 
 ## Acceptance criteria
 
-- [ ] Behind, no conflict → rebase + `--force-with-lease` push, no agent
-- [ ] Conflict → `fix_rebase` run in the worktree with the conflict left in progress
-- [ ] Integration test with temporary git repos for both cases
+- [x] Behind, no conflict → rebase + `--force-with-lease` push, no agent
+- [x] Conflict → `fix_rebase` run in the worktree with the conflict left in progress
+- [x] Integration test with temporary git repos for both cases
 
 ## Blocked by
 

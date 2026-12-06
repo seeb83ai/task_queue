@@ -13,3 +13,15 @@ def test_detached_worktree_on_origin_default(repo, tmp_path):
     assert again == wt
     git.remove(repo, wt)
     assert not wt.exists()
+
+
+def test_rebase_ok_and_conflict(repo, tmp_path):
+    wt = git.worktree(repo, tmp_path / "wt" / "b", ref="origin/main", branch="b")
+    (wt / "a.txt").write_text("b\n"); sh("add", ".", cwd=wt); sh("commit", "-qm", "b", cwd=wt)
+    (repo / "c.txt").write_text("c\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "c", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+    assert git.rebase(repo, wt, "origin/main") == []
+    (repo / "a.txt").write_text("main\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "a", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+    assert git.rebase(repo, wt, "origin/main") == ["a.txt"]
+    assert git.rebase_in_progress(wt)
