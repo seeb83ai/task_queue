@@ -23,7 +23,8 @@ def parser():
     a.add_argument("--source", help="who proposes it, e.g. producer:deps")
     for name in actions.ACTIONS:
         sp = sub.add_parser(name)
-        sp.add_argument("id", type=int)
+        sp.add_argument("id", type=int, nargs="?" if name in ("pause", "resume") else None,
+                        help="task id" + (" (omit for all: no new agent sessions)" if name in ("pause", "resume") else ""))
         if name == "replan":
             sp.add_argument("--reason")
     sub.add_parser("note", help="agent: add a note to the current task").add_argument("text")
@@ -136,6 +137,8 @@ def command(db, cfg, args):
     elif args.cmd == "plan":
         actions.submit_plan(db, cfg, open(args.file).read())
         print("plan accepted")
+    elif args.cmd in ("pause", "resume") and args.id is None:
+        (actions.pause if args.cmd == "pause" else actions.resume)(db)
     elif args.cmd in actions.ACTIONS:
         actions.act(db, cfg, args.id, args.cmd, reason=getattr(args, "reason", None))
     elif args.cmd == "list":

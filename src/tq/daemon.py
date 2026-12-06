@@ -27,8 +27,22 @@ def run_due(db, cfg, step_list, last, now):
             log.error("step %s failed:\n%s", name, traceback.format_exc())
 
 
+RESUME_STATE = {"plan": ("planning", "new"), "implement": ("implementing", "approved")}
+
+
+def recover(db):
+    """At start: a run without a session never started (crash between claim and start).
+    Runs with sessions are adopted; the steps' session watching handles exited ones."""
+    for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL").fetchall():
+        store.update_run(db, run["id"], result="failed")
+        task = store.get_task(db, run["task_id"])
+        if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
+            store.transition(db, task["id"], RESUME_STATE[run["role"]][1])
+
+
 def run(db_path, cfg):
     db, last = store.connect(db_path), {}
+    recover(db)
     while True:
         run_due(db, cfg, steps(cfg), last, time.monotonic())
         time.sleep(1)

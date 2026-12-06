@@ -202,8 +202,16 @@ def replan(db, task_id, reason=None):
     note(db, f"replan requested: {reason or 'no reason given'}", task_id=task_id)
 
 
+def pause(db):
+    store.set_meta(db, "paused", "1")
+
+
+def resume(db):
+    store.set_meta(db, "paused", None)
+
+
 INBOX = {"accept": "new", "reject": "rejected"}
-ACTIONS = [*INBOX, "approve", "replan"]
+ACTIONS = [*INBOX, "approve", "replan", "pause", "resume"]
 
 
 def act(db, cfg, task_id, action, **params):
@@ -221,6 +229,8 @@ def act(db, cfg, task_id, action, **params):
             approve(db, cfg, task_id)
         elif action == "replan":
             replan(db, task_id, params.get("reason"))
+        elif action in ("pause", "resume"):
+            store.update_task(db, task_id, paused=int(action == "pause"))
     except (store.InvalidTransition, plan.PlanError, platforms.PlatformError) as e:
         raise Invalid(str(e)) from e
 

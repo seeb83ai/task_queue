@@ -1,6 +1,6 @@
 """Step 2: plan `new` tasks with a (possibly interactive) background agent."""
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, notes, render, watch
+from tq.steps.common import db_file, may_start, notes, render, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
@@ -84,7 +84,7 @@ def tick(db, cfg):
             watch(db, run, agents.status(run["session_id"], sessions), back_state="new")
     cleanup(db, cfg)
 
-    free = cfg.get("limits", {}).get("plan", 2) - len(store.running_runs(db, "plan"))
+    free = cfg.get("limits", {}).get("plan", 2) - len(store.running_runs(db, "plan")) if may_start(db, cfg) else 0
     candidates = db.execute("""SELECT id FROM tasks WHERE state='new' AND kind='task' AND attention IS NULL
                                AND paused=0 AND plan_mode!='none' ORDER BY priority, created_at, id LIMIT ?""",
                             (max(free, 0),)).fetchall()

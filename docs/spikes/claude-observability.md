@@ -37,5 +37,9 @@ Trust is inherited by subdirectories. **Setup step:** run `claude` once in `~/.t
 `claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
 
 ## Open
-- Usage percentages (session/weekly): no CLI command found yet.
+- Usage percentages (session/weekly): no CLI command found yet. tq reads
+  `~/.tq/usage.json` = `{"session_pct": 42, "weekly_pct": 61, "updated_at": <unix seconds>}` and ignores it
+  when it is older than 10 minutes. To decide: what writes it (statusline script, if its JSON input has
+  rate-limit data; or the endpoint behind `/usage`).
+- Rate limits: how a rate-limited background session looks in `claude agents --json`.
 - Context size of a session for the resume-or-fresh decision.

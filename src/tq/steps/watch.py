@@ -1,7 +1,7 @@
 """Step 4: poll tracked PRs; mark ready, start fix agents, track mergeability. Only PRs from the prs table."""
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, notes, render, watch
+from tq.steps.common import db_file, may_start, notes, render, watch
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -140,6 +140,8 @@ def post_replies(db, cfg):
 
 
 def free_review_slots(db, cfg):
+    if not may_start(db, cfg):
+        return 0
     running = sum(len(store.running_runs(db, r)) for r in FIX_ROLES)
     return cfg.get("limits", {}).get("review", 3) - running
 

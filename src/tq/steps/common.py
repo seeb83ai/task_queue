@@ -2,7 +2,7 @@
 from importlib.resources import files
 from string import Template
 
-from tq import platforms, store
+from tq import platforms, store, usage
 
 WAITING = "waiting for you: claude attach "
 MAX_FAILURES = 2
@@ -48,3 +48,12 @@ def emit(db, cfg, task, event):
         platforms.get(cfg, task["instance"]).emit(task["ext_ref"], event)
     except Exception as e:  # noqa: BLE001 – any tracker problem is cosmetic here
         store.update_task(db, task["id"], error=f"tracker event {event}: {e}"[:500])
+
+
+def may_start(db, cfg):
+    """New agent sessions only when not paused and below the usage threshold."""
+    if store.get_meta(db, "paused"):
+        return False
+    u = usage.usage()
+    limit = cfg.get("limits", {}).get("stop_new_sessions_at_pct", 90)
+    return not (u and max(u.session_pct, u.weekly_pct) >= limit)

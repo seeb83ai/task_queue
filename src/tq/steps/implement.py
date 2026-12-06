@@ -4,7 +4,7 @@ import subprocess
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, emit, notes, render, watch
+from tq.steps.common import db_file, emit, may_start, notes, render, watch
 
 TAIL = 200
 
@@ -120,7 +120,7 @@ def tick(db, cfg):
                              WHERE r.role='implement' AND r.result='done' AND t.state='implementing'""").fetchall():
         finish(db, cfg, dict(run))
 
-    free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement"))
+    free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement")) if may_start(db, cfg) else 0
     rows = db.execute("""SELECT t.id FROM tasks t WHERE t.state='approved' AND t.kind='task' AND t.attention IS NULL
                          AND t.paused=0 AND EXISTS (SELECT 1 FROM prs p WHERE p.task_id=t.id)
                          ORDER BY t.priority, t.created_at, t.id""").fetchall()

@@ -14,7 +14,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
 def state(db):
     tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
     return {"tasks": tasks, "prs": store.list_table(db, "prs"),
-            "runs": [r for r in store.list_table(db, "runs") if r["result"] == "running"]}
+            "runs": [r for r in store.list_table(db, "runs") if r["result"] == "running"],
+            "paused": bool(store.get_meta(db, "paused"))}
 
 
 def start(db_path, host, port, cfg=None):
@@ -56,6 +57,9 @@ def start(db_path, host, port, cfg=None):
                         tid = actions.add(db, body.get("input", ""), priority=body.get("priority", "P2"),
                                           source="user", cfg=cfg or {})
                         return self.send(201, {"id": tid})
+                    if self.path in ("/api/pause", "/api/resume"):
+                        (actions.pause if self.path == "/api/pause" else actions.resume)(db)
+                        return self.send(200, {"paused": self.path == "/api/pause"})
                     if m := re.fullmatch(r"/api/tasks/(\d+)/(\w+)", self.path):
                         actions.act(db, cfg or {}, int(m[1]), m[2], **body)
                         return self.send(200, store.get_task(db, int(m[1])))

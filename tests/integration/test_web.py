@@ -68,3 +68,10 @@ def test_post_task_and_actions(server):
 def test_task_detail_has_notes_prs_runs(server):
     data = json.loads(get(server + "/api/tasks/1")[2])
     assert data["notes"] == [] and data["prs"] == [] and data["runs"] == [] and data["deps"] == []
+
+
+def test_global_pause(server):
+    assert post(server + "/api/pause")[1]["paused"] is True
+    assert json.loads(get(server + "/api/state")[2])["paused"] is True
+    post(server + "/api/resume")
+    assert json.loads(get(server + "/api/state")[2])["paused"] is False

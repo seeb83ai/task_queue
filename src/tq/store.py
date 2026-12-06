@@ -232,3 +232,15 @@ def update_epics(db, cfg=None):
 def is_blocked(db, task_id):
     return db.execute("""SELECT 1 FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
                          WHERE d.task_id=? AND b.state!='done'""", (task_id,)).fetchone() is not None
+
+
+def get_meta(db, key):
+    row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(db, key, value):
+    if value is None:
+        db.execute("DELETE FROM meta WHERE key=?", (key,))
+    else:
+        db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
