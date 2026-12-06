@@ -75,3 +75,12 @@ def test_repo_add_writes_repos_file(env, cfg, repo, capsys):
     capsys.readouterr()
     cli.main(["repo", "list"])
     assert "api" in capsys.readouterr().out
+
+
+def test_pr_reply_needs_pr_run(env, capsys, monkeypatch):
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="in_review")
+    run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'implement', 'x')", (tid,)).lastrowid
+    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    assert cli.main(["pr", "reply", "r:1", "hi"]) == 1

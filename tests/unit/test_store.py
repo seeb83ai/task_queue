@@ -54,4 +54,4 @@ def test_add_and_list(db):
 def test_schema_is_migrated_once(tmp_path):
     store.connect(tmp_path / "t.db")
     db = store.connect(tmp_path / "t.db")  # second open must not fail
-    assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "1"
+    assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(len(store.MIGRATIONS))

@@ -83,6 +83,16 @@ MIGRATIONS = [
       instance TEXT NOT NULL, comment_id TEXT NOT NULL, PRIMARY KEY (instance, comment_id)
     );
     """,
+    """
+    CREATE TABLE replies (
+      id INTEGER PRIMARY KEY,
+      pr_id INTEGER NOT NULL REFERENCES prs(id),
+      run_id INTEGER REFERENCES runs(id),
+      comment_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      posted_id TEXT
+    );
+    """,
 ]
 
 

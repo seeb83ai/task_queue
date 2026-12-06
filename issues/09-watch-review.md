@@ -1,6 +1,6 @@
 ---
 title: "Watch step: review comments"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [08-watch-ci]
@@ -14,10 +14,10 @@ New human comments on a PR start a `fix_review` agent. The agent changes code or
 
 ## Acceptance criteria
 
-- [ ] Comments from the service itself (`posted_comments`) and bots not on `bot_allowlist` are ignored; the user's own comments count
-- [ ] Comments that arrive while a fix run is active are batched into the next round
-- [ ] `tq pr reply <comment_id> <text>` queues a reply; the service posts it and records the id
-- [ ] Fix rounds count against `fix_rounds_per_pr`
+- [x] Comments from the service itself (`posted_comments`) and bots not on `bot_allowlist` are ignored; the user's own comments count
+- [x] Comments that arrive while a fix run is active are batched into the next round
+- [x] `tq pr reply <comment_id> <text>` queues a reply; the service posts it and records the id
+- [x] Fix rounds count against `fix_rounds_per_pr`
 
 ## Blocked by
 

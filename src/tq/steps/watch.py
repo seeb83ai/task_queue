@@ -74,6 +74,20 @@ def poll(db, cfg, pr):
         elif free_review_slots(db, cfg) > 0:
             start_fix(db, cfg, pr, "fix_ci", {"log": vcs.ci_log(project, pr["number"])})
         return
+    comments = [c for c in st.new_comments if wanted(db, repo["instance"], inst, c)]
+    if comments and free_review_slots(db, cfg) <= 0:
+        return                                          # keep the cursor: handled when a slot is free
+    if st.new_comments:
+        db.execute("UPDATE prs SET last_seen_comment=? WHERE id=?",
+                   (max(c.created_at for c in st.new_comments), pr["id"]))
+    if comments:
+        if pr["fix_rounds"] >= max_rounds:
+            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, new comments")
+        else:
+            start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
+                f"### {c.id} by {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f"\n{c.body}"
+                for c in comments)})
+        return
     if st.ci == "green" and st.draft:
         vcs.mark_ready(project, pr["number"])
         db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))
@@ -81,6 +95,23 @@ def poll(db, cfg, pr):
     mergeable = (st.ci in ("green", "none") and not st.draft and st.approvals >= inst.get("required_approvals", 1)
                  and not st.changes_requested and st.open_threads == 0)
     db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable else "ready", pr["id"]))
+
+
+def wanted(db, instance, inst, c):
+    """Human comments (the user's own included) and allowlisted bots; never our own posts."""
+    if db.execute("SELECT 1 FROM posted_comments WHERE instance=? AND comment_id=?", (instance, c.id)).fetchone():
+        return False
+    return not c.is_bot or c.author in inst.get("bot_allowlist", [])
+
+
+def post_replies(db, cfg):
+    for r in db.execute("""SELECT r.id, r.comment_id, r.text, p.repo, p.number FROM replies r
+                           JOIN prs p ON p.id=r.pr_id WHERE r.posted_id IS NULL ORDER BY r.id""").fetchall():
+        repo = config.repos(cfg)[r["repo"]]
+        posted = platforms.get(cfg, repo["instance"]).reply(repo.get("project", r["repo"]), r["number"],
+                                                            r["comment_id"], r["text"])
+        db.execute("INSERT OR IGNORE INTO posted_comments VALUES (?, ?)", (repo["instance"], posted))
+        db.execute("UPDATE replies SET posted_id=? WHERE id=?", (posted, r["id"]))
 
 
 def free_review_slots(db, cfg):
@@ -105,6 +136,7 @@ def runs_tick(db, cfg):
     for run in running:
         if run["session_id"]:
             watch(db, run, agents.status(run["session_id"], sessions))
+    post_replies(db, cfg)
     for run in db.execute(f"SELECT * FROM runs WHERE result='done' AND role IN {FIX_ROLES}").fetchall():
         finish_fix(db, cfg, dict(run))
 

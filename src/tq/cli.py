@@ -28,6 +28,10 @@ def parser():
     sub.add_parser("done", help="agent: the current run finished its job")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
     pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
+    pr = sub.add_parser("pr", help="agent: PR commands").add_subparsers(dest="pr_cmd", required=True)
+    rr = pr.add_parser("reply", help="reply to a review comment")
+    rr.add_argument("comment_id")
+    rr.add_argument("text")
     rp = sub.add_parser("repo", help="manage repos").add_subparsers(dest="repo_cmd", required=True)
     rp.add_parser("add", help="add a local clone").add_argument("path")
     rp.add_parser("list")
@@ -86,6 +90,8 @@ def command(db, cfg, args):
     elif args.cmd == "repo":
         for r in cfg.get("repos") or []:
             print(f"{r['name']:<20} {r.get('instance') or '-':<12} {r.get('project') or '-':<30} {r['path']}")
+    elif args.cmd == "pr":
+        actions.reply(db, args.comment_id, args.text)
     elif args.cmd == "done":
         actions.done(db)
     elif args.cmd == "note":

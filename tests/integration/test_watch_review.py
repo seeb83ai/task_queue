@@ -1,0 +1,92 @@
+import pytest
+
+from tq import actions, git, store
+from tq.platforms.fake import Fake
+from tq.steps import watch
+
+from conftest import git as sh
+
+BRANCH = "tq/t1-review"
+
+
+def comment(id, body, author="alice", bot=False, at="2026-01-01T00:00:01Z", **kw):
+    return {"id": id, "author": author, "is_bot": bot, "body": body, "created_at": at, **kw}
+
+
+@pytest.fixture
+def setup(env, cfg, repo):
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake"), "bot_allowlist": ["sec-bot"]}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Review me", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n")
+    wt = git.worktree(repo, env / "wt" / "api" / BRANCH, ref="origin/main", branch=BRANCH)
+    sh("commit", "--allow-empty", "-qm", "work", cwd=wt)
+    git.push(repo, wt, BRANCH)
+    fake = Fake("fake", cfg["instances"]["fake"])
+    fake.open_pr("acme/api", BRANCH, "main", "Review me", "", draft=False)
+    fake.set_pr(1, ci="green")
+    pr = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, 1, 'fake://1', 'ready')",
+                    (tid, BRANCH)).lastrowid
+    return db, cfg, tid, pr, fake
+
+
+def bg_calls(fake_claude):
+    return [c for c in fake_claude.calls() if "--bg" in c["argv"]]
+
+
+def test_human_comment_starts_review_fix(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    fake.set_pr(1, comments=[comment("r:5", "Please rename foo", path="x.py", line=3)])
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert run["role"] == "fix_review"
+    prompt = bg_calls(fake_claude)[0]["argv"][-1]
+    assert "r:5" in prompt and "Please rename foo" in prompt and "x.py:3" in prompt
+    assert store.list_table(db, "prs")[0]["last_seen_comment"] == "2026-01-01T00:00:01Z"
+
+
+def test_bots_and_own_comments_are_ignored(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    db.execute("INSERT INTO posted_comments VALUES ('fake', 'i:9')")
+    fake.set_pr(1, comments=[comment("i:8", "coverage 80%", author="cov-bot", bot=True),
+                             comment("i:9", "my own reply", author="me")])
+    watch.tick(db, cfg)
+    assert store.running_runs(db) == []
+    assert store.list_table(db, "prs")[0]["last_seen_comment"] == "2026-01-01T00:00:01Z"   # consumed anyway
+
+
+def test_allowlisted_bot_counts(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    fake.set_pr(1, comments=[comment("i:8", "SQL injection risk", author="sec-bot", bot=True)])
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert store.running_runs(db)[0]["role"] == "fix_review"
+
+
+def test_comments_during_fix_are_batched_into_next_round(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    fake.set_pr(1, comments=[comment("r:1", "first")])
+    fake_claude.behave("tq done")
+    watch.tick(db, cfg)
+    fake.set_pr(1, comments=[comment("r:1", "first"), comment("r:2", "second", at="2026-01-01T00:00:05Z"),
+                             comment("r:3", "third", at="2026-01-01T00:00:06Z")])
+    fake_claude.wait_idle()
+    watch.tick(db, cfg)     # finishes round 1 (no commit needed for replies), then starts round 2
+    fake_claude.wait_idle()
+    second = bg_calls(fake_claude)[1]["argv"][-1]
+    assert "second" in second and "third" in second and "first" not in second
+    assert store.list_table(db, "prs")[0]["fix_rounds"] >= 1
+
+
+def test_reply_is_queued_and_posted_by_service(setup, fake_claude, monkeypatch):
+    db, cfg, tid, pr, fake = setup
+    run = store.start_pr_run(db, tid, pr, "fix_review")
+    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    actions.reply(db, "r:5", "Renamed, thanks")
+    assert fake.prs()[0].get("replies") is None           # not posted by the agent process
+    watch.runs_tick(db, cfg)
+    assert fake.prs()[0]["replies"] == [{"to": "r:5", "text": "Renamed, thanks"}]
+    assert db.execute("SELECT comment_id FROM posted_comments").fetchall()[0][0] == "i:reply-1-1"
+    watch.runs_tick(db, cfg)                               # posted once only
+    assert len(fake.prs()[0]["replies"]) == 1

@@ -77,6 +77,15 @@ def done(db):
     store.update_run(db, run["id"], result="done")
 
 
+def reply(db, comment_id, text):
+    """Agent: queue a reply to a PR comment; the service posts it (agents hold no tokens)."""
+    run = current_run(db)
+    if not run["pr_id"]:
+        raise Invalid("tq pr reply only works in a PR fix session")
+    db.execute("INSERT INTO replies (pr_id, run_id, comment_id, text) VALUES (?,?,?,?)",
+               (run["pr_id"], run["id"], comment_id, text))
+
+
 def note(db, text, task_id=None):
     run = None if task_id else current_run(db)
     db.execute("INSERT INTO notes (task_id, run_id, text, created_at) VALUES (?,?,?,?)",
