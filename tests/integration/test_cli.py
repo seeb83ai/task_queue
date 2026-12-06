@@ -84,3 +84,15 @@ def test_pr_reply_needs_pr_run(env, capsys, monkeypatch):
     run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'implement', 'x')", (tid,)).lastrowid
     monkeypatch.setenv("TQ_RUN_ID", str(run))
     assert cli.main(["pr", "reply", "r:1", "hi"]) == 1
+
+
+def test_install_service(env, capsys, monkeypatch):
+    monkeypatch.setenv("HOME", str(env))
+    assert cli.main(["install-service"]) == 0
+    unit = (env / ".config/systemd/user/tq.service").read_text()
+    assert "ExecStart=" in unit and " serve" in unit
+    assert "EnvironmentFile=-%h/.config/tq/env" in unit
+    assert f"Environment=TQ_CONFIG={env / 'config.yaml'}" in unit
+    assert "Environment=PATH=" in unit
+    out = capsys.readouterr().out
+    assert "systemctl --user enable --now tq" in out and "loginctl enable-linger" in out

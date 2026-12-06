@@ -1,6 +1,6 @@
 ---
 title: "Autostart with systemd and README"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: [01-walking-skeleton]
@@ -14,8 +14,8 @@ blocked_by: [01-walking-skeleton]
 
 ## Acceptance criteria
 
-- [ ] `tq install-service` writes `~/.config/systemd/user/tq.service` (path to `tq` resolved) and prints `systemctl --user enable --now tq` and `loginctl enable-linger`
-- [ ] README covers `uv tool install .`, `tq init`, config, `tq serve`, autostart, WSL2 `systemd=true`
+- [x] `tq install-service` writes `~/.config/systemd/user/tq.service` (path to `tq` resolved) and prints `systemctl --user enable --now tq` and `loginctl enable-linger`
+- [x] README covers `uv tool install .`, `tq init`, config, `tq serve`, autostart, WSL2 `systemd=true`
 
 ## Blocked by
 

@@ -13,6 +13,7 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create config (if missing) and DB")
     sub.add_parser("serve", help="run the daemon and dashboard")
+    sub.add_parser("install-service", help="write a systemd user unit for autostart")
     a = sub.add_parser("add", help="add an idea or ticket")
     a.add_argument("input")
     a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
@@ -57,6 +58,8 @@ def main(argv=None):
         print(f"once: run `claude` in {config.worktrees(cfg)} and accept the trust prompt (agents work there)")
         config.worktrees(cfg).mkdir(parents=True, exist_ok=True)
         return EXIT_OK
+    if args.cmd == "install-service":
+        return install_service()
     if args.cmd == "serve":
         from tq import web
         svc = cfg.get("service", {}).get("dashboard", {})
@@ -76,6 +79,39 @@ def main(argv=None):
     except actions.NotFound as e:
         print(e, file=sys.stderr)
         return EXIT_NOT_FOUND
+
+
+UNIT = """[Unit]
+Description=tq task queue service
+After=network-online.target
+
+[Service]
+ExecStart={exe} serve
+EnvironmentFile=-%h/.config/tq/env
+Environment=TQ_CONFIG={config}
+Environment=PATH={path}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def install_service():
+    import os
+    import shutil
+    from pathlib import Path
+    exe = shutil.which("tq") or str(Path(sys.argv[0]).resolve())
+    unit = Path.home() / ".config/systemd/user/tq.service"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(UNIT.format(exe=exe, config=config.path(), path=os.environ.get("PATH", "")))
+    print(f"wrote {unit}\n"
+          "tokens: put lines like GITHUB_TOKEN=... into ~/.config/tq/env (chmod 600)\n"
+          "enable: systemctl --user daemon-reload && systemctl --user enable --now tq\n"
+          "start at boot without login: loginctl enable-linger $USER\n"
+          "WSL2: needs [boot] systemd=true in /etc/wsl.conf")
+    return EXIT_OK
 
 
 def command(db, cfg, args):
