@@ -56,21 +56,23 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const BADGE_ICON = { run: "● ", blocked: "⛔ ", paused: "⏸ ", final: "✕ " };
 const button = (action, id) => `<button data-action="${action}" data-id="${id}">${action}</button>`;
 let current = null;   // last /api/state
 let openTask = null;  // id shown in the detail panel
+
+const prio = p => `<span class="prio ${esc(p).toLowerCase()}" title="Priority ${esc(p)}"><i><b></b><b></b><b></b></i>${esc(p)}</span>`;
+const chip = b => `<span class="chip ${b.kind}" title="${esc(b.text)}">${esc(b.text)}</span>`;
 
 function renderBoard(state) {
   document.getElementById("board").innerHTML = columns(state).map(c => `
     <section class="column" data-column="${c.state}">
       <h2>${c.state.replace("_", " ")} <span>${c.tasks.length}</span></h2>
-      ${c.tasks.map(t => `<article class="card" data-open="${t.id}">
-        <div class="meta">#${t.id} · ${t.priority}${t.repo ? " · " + esc(t.repo) : ""}${t.kind === "epic" ? " · epic" : ""}</div>
+      <div class="cards">${c.tasks.map(t => `<article class="card${TERMINAL.includes(t.state) ? " finished" : ""}" data-open="${t.id}" tabindex="0">
+        <div class="top"><span class="key">TQ-${t.id}${t.kind === "epic" ? " · epic" : ""}</span>${prio(t.priority)}</div>
         <div class="title">${esc(t.title)}</div>
-        ${badges(state, t).map(b => `<div class="badge ${b.kind}">${BADGE_ICON[b.kind] || "⚠ "}${esc(b.text)}</div>`).join("")}
-        ${actionsFor(t).map(a => button(a, t.id)).join("")}
-        </article>`).join("")}
+        <div class="chips">${t.repo ? chip({ kind: "repo", text: t.repo }) : ""}${badges(state, t).map(chip).join("")}</div>
+        ${actionsFor(t).length ? `<div class="card-actions">${actionsFor(t).map(a => button(a, t.id)).join("")}</div>` : ""}
+        </article>`).join("")}</div>
     </section>`).join("");
 }
 
@@ -106,10 +108,11 @@ async function renderDetail() {
   const list = (items, fmt) => items.length ? `<ul>${items.map(i => `<li>${fmt(i)}</li>`).join("")}</ul>` : "<p class=\"empty\">none</p>";
   el.innerHTML = `
     <button class="close" data-close>×</button>
-    <h2>#${t.id} ${esc(t.title)}</h2>
-    <div class="meta">${esc(t.state)} · ${esc(t.ext_ref || "idea")} · source ${esc(t.source)}</div>
-    ${t.attention ? `<p class="badge attention">⚠ ${esc(t.attention)}</p>` : ""}
-    ${t.error ? `<p class="badge blocked">${esc(t.error)}</p>` : ""}
+    <span class="key">TQ-${t.id}</span>
+    <h2>${esc(t.title)}</h2>
+    <div class="meta"><span>${esc(t.state.replace("_", " "))}</span><span>${esc(t.ext_ref || "idea")}</span><span>source ${esc(t.source)}</span></div>
+    ${t.attention ? `<p class="alert attention">${esc(t.attention)}</p>` : ""}
+    ${t.error ? `<p class="alert blocked">${esc(t.error)}</p>` : ""}
     <div class="actions">
       <select name="priority" data-id="${t.id}">${["P0", "P1", "P2", "P3"].map(p =>
         `<option${p === t.priority ? " selected" : ""}>${p}</option>`).join("")}</select>
@@ -176,6 +179,11 @@ export async function init() {
   });
   document.body.addEventListener("change", async e => {
     if (e.target.name === "priority") { await act(e.target.dataset.id, "priority", { priority: e.target.value }); await tick(); }
+  });
+  document.body.addEventListener("keydown", async e => {
+    const card = e.key === "Enter" && e.target.closest("[data-open]");
+    if (card && !e.target.closest("button")) { openTask = card.dataset.open; await renderDetail(); }
+    if (e.key === "Escape" && openTask) { openTask = null; await renderDetail(); }
   });
   window.addEventListener("hashchange", showView);
   showView();
