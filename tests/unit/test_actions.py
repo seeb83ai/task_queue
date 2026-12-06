@@ -34,23 +34,23 @@ def test_proposed_dedup_while_open(db):
 
 def test_dedup_ignores_closed(db):
     tid = actions.add(db, "Bump httpx", proposed=True, source="p")
-    actions.act(db, tid, "reject")
+    actions.act(db, {}, tid, "reject")
     actions.add(db, "Bump httpx", proposed=True, source="p")
 
 
 def test_accept_reject(db):
     a = actions.add(db, "a", proposed=True, source="p")
     b = actions.add(db, "b", proposed=True, source="p")
-    actions.act(db, a, "accept")
-    actions.act(db, b, "reject")
+    actions.act(db, {}, a, "accept")
+    actions.act(db, {}, b, "reject")
     assert store.get_task(db, a)["state"] == "new"
     assert store.get_task(db, b)["state"] == "rejected"
     with pytest.raises(actions.Invalid):
-        actions.act(db, a, "accept")  # new -> new is not allowed
+        actions.act(db, {}, a, "accept")  # new -> new is not allowed
     with pytest.raises(actions.NotFound):
-        actions.act(db, 99, "accept")
+        actions.act(db, {}, 99, "accept")
     with pytest.raises(actions.Invalid):
-        actions.act(db, a, "explode")
+        actions.act(db, {}, a, "explode")
 
 
 def test_empty_input_is_invalid(db):

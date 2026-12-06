@@ -127,7 +127,7 @@ def list_tasks(db, state=None):
 
 
 def list_table(db, table):
-    return [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+    return [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY rowid")]
 
 
 def transition(db, task_id, to):

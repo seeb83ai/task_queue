@@ -33,3 +33,7 @@ test("badges show running agent and attention", () => {
   assert.deepEqual(badges(state, { id: 2, attention: "waiting" }), [{ kind: "attention", text: "waiting" }]);
   assert.deepEqual(badges(state, { id: 3 }), []);
 });
+
+test("planned tasks offer approve and replan", () => {
+  assert.deepEqual(actionsFor({ state: "planned" }), ["approve", "replan"]);
+});

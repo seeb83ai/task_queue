@@ -7,7 +7,7 @@ export function columns(state) {
 }
 
 export function actionsFor(task) {
-  return task.state === "proposed" ? ["accept", "reject"] : [];
+  return { proposed: ["accept", "reject"], planned: ["approve", "replan"] }[task.state] || [];
 }
 
 export function badges(state, task) {
@@ -51,7 +51,9 @@ export async function init() {
   document.getElementById("board").addEventListener("click", async e => {
     const b = e.target.closest("button[data-action]");
     if (!b) return;
-    const res = await post(`/api/tasks/${b.dataset.id}/${b.dataset.action}`);
+    const body = b.dataset.action === "replan" ? { reason: prompt("What should change in the plan?") } : {};
+    if (body.reason === null) return;
+    const res = await post(`/api/tasks/${b.dataset.id}/${b.dataset.action}`, body);
     if (!res.ok) alert((await res.json()).error);
     await tick();
   });

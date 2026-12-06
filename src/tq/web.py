@@ -16,7 +16,7 @@ def state(db):
             "runs": [r for r in store.list_table(db, "runs") if r["result"] == "running"]}
 
 
-def start(db_path, host, port):
+def start(db_path, host, port, cfg=None):
     """Start the server in a daemon thread; returns the server (has .thread, .shutdown())."""
     db = store.connect(db_path)
     lock = threading.Lock()  # ponytail: one shared connection behind a lock, fine for a local dashboard
@@ -41,8 +41,10 @@ def start(db_path, host, port):
                 if self.path == "/api/state":
                     return self.send(200, state(db))
                 if m := re.fullmatch(r"/api/tasks/(\d+)", self.path):
-                    task = store.get_task(db, int(m[1]))
-                    return self.send(200, task) if task else self.send(404, {"error": "not found"})
+                    try:
+                        return self.send(200, actions.details(db, int(m[1])))
+                    except actions.NotFound as e:
+                        return self.send(404, {"error": str(e)})
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -51,10 +53,10 @@ def start(db_path, host, port):
                 with lock:
                     if self.path == "/api/tasks":
                         tid = actions.add(db, body.get("input", ""), priority=body.get("priority", "P2"),
-                                          source="user")
+                                          source="user", cfg=cfg or {})
                         return self.send(201, {"id": tid})
                     if m := re.fullmatch(r"/api/tasks/(\d+)/(\w+)", self.path):
-                        actions.act(db, int(m[1]), m[2])
+                        actions.act(db, cfg or {}, int(m[1]), m[2], **body)
                         return self.send(200, store.get_task(db, int(m[1])))
                 self.send(404, {"error": "not found"})
             except (actions.Invalid, json.JSONDecodeError) as e:

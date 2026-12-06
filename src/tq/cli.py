@@ -20,7 +20,11 @@ def parser():
     a.add_argument("--proposed", action="store_true", help="put into the inbox")
     a.add_argument("--source", help="who proposes it, e.g. producer:deps")
     for name in actions.ACTIONS:
-        sub.add_parser(name).add_argument("id", type=int)
+        sp = sub.add_parser(name)
+        sp.add_argument("id", type=int)
+        if name == "replan":
+            sp.add_argument("--reason")
+    sub.add_parser("note", help="agent: add a note to the current task").add_argument("text")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
     pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
     ls = sub.add_parser("list")
@@ -51,7 +55,7 @@ def main(argv=None):
         host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
         from tq import daemon
         print(f"dashboard: http://{host}:{port}")
-        web.start(config.db_path(cfg), host, port)
+        web.start(config.db_path(cfg), host, port, cfg)
         daemon.run(config.db_path(cfg), cfg)
         return EXIT_OK
 
@@ -69,12 +73,14 @@ def main(argv=None):
 def command(db, cfg, args):
     if args.cmd == "add":
         print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
-                          repo=args.repo))
+                          repo=args.repo, cfg=cfg))
+    elif args.cmd == "note":
+        actions.note(db, args.text)
     elif args.cmd == "plan":
         actions.submit_plan(db, cfg, open(args.file).read())
         print("plan accepted")
     elif args.cmd in actions.ACTIONS:
-        actions.act(db, args.id, args.cmd)
+        actions.act(db, cfg, args.id, args.cmd, reason=getattr(args, "reason", None))
     elif args.cmd == "list":
         tasks = store.list_tasks(db, args.state)
         if args.json:
@@ -82,10 +88,7 @@ def command(db, cfg, args):
         for t in [] if args.json else tasks:
             print(f"{t['id']:>4}  {t['priority']}  {t['state']:<12} {t['title']}")
     elif args.cmd == "show":
-        task = store.get_task(db, args.id)
-        if not task:
-            print(f"task {args.id} not found", file=sys.stderr)
-            return EXIT_NOT_FOUND
+        task = actions.details(db, args.id)
         print(json.dumps(task, indent=2) if args.json else "\n".join(f"{k}: {v}" for k, v in task.items()))
     return EXIT_OK
 

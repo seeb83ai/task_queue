@@ -1,7 +1,10 @@
 """User and agent actions. CLI and web call these; they hold no logic of their own."""
+import json
 import os
 
-from tq import config, plan, store
+import yaml
+
+from tq import config, plan, platforms, store
 
 
 class Invalid(ValueError):
@@ -12,13 +15,17 @@ class NotFound(LookupError):
     pass
 
 
-def add(db, text, *, priority="P2", proposed=False, source=None, repo=None):
+def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None):
     text = text.strip()
     if not text:
         raise Invalid("input is empty")
     if source is None:
         run_id = os.environ.get("TQ_RUN_ID")
         source = f"agent:{run_id}" if run_id else "user"
+    state = "proposed" if proposed else "new"
+    if text.startswith("file:") and "\n" not in text:
+        return import_ticket(db, cfg or {}, platforms.instance_of_type(cfg or {}, "files"), text,
+                             source=source, state=state, repo=repo)
     title = text.splitlines()[0][:120]
     if proposed:
         open_states = tuple(set(store.STATES) - store.TERMINAL)
@@ -26,8 +33,19 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None):
                          (source, title, *open_states)).fetchone()
         if dup:
             raise Invalid(f"duplicate of open task {dup[0]}")
-    return store.add_task(db, title=title, body=text, source=source, priority=priority, repo=repo,
-                          state="proposed" if proposed else "new")
+    return store.add_task(db, title=title, body=text, source=source, priority=priority, repo=repo, state=state)
+
+
+def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
+    found = db.execute("SELECT id FROM tasks WHERE instance=? AND ext_ref=?", (instance, ref)).fetchone()
+    if found:
+        raise Invalid(f"{ref} already imported as task {found[0]}")
+    try:
+        t = platforms.get(cfg, instance).fetch(ref)
+    except LookupError as e:
+        raise NotFound(str(e)) from e
+    return store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo,
+                          priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash)
 
 
 def current_run(db):
@@ -52,17 +70,96 @@ def submit_plan(db, cfg, text):
     store.update_run(db, run["id"], result="done")
 
 
-ACTIONS = {"accept": "new", "reject": "rejected"}
+def note(db, text, task_id=None):
+    run = None if task_id else current_run(db)
+    db.execute("INSERT INTO notes (task_id, run_id, text, created_at) VALUES (?,?,?,?)",
+               (task_id or run["task_id"], run and run["id"], text, store.now()))
 
 
-def act(db, task_id, action):
+def details(db, task_id):
+    task = store.get_task(db, task_id)
+    if not task:
+        raise NotFound(f"task {task_id} not found")
+    rows = lambda sql: [dict(r) for r in db.execute(sql, (task_id,))]  # noqa: E731
+    return task | {"notes": rows("SELECT * FROM notes WHERE task_id=? ORDER BY id"),
+                   "prs": rows("SELECT * FROM prs WHERE task_id=? ORDER BY id"),
+                   "runs": rows("SELECT * FROM runs WHERE task_id=? ORDER BY id"),
+                   "deps": rows("SELECT * FROM deps WHERE task_id=?")}
+
+
+def approve(db, cfg, task_id):
+    """Create tickets for the idea and its subtasks, then the PR and dep rows. SPEC §5."""
+    task = store.get_task(db, task_id)
+    if task["state"] != "planned":
+        raise Invalid(f"task {task_id} is {task['state']}, not planned")
+    p = plan.parse(task["plan_md"], set(config.repos(cfg)))
+    first_repo = next((x["repo"] for x in p.prs + [pr for s in p.subtasks for pr in s.get("prs") or []]), task["repo"])
+    instance = task["instance"] or platforms.instance_for_repo(cfg, first_repo)
+    tracker = platforms.get(cfg, instance)
+    # ponytail: tracker calls are not transactional; a failure midway may leave tickets behind on retry
+    ref = task["ext_ref"] or tracker.create(task["title"], task["body"], parent=None)
+    tracker.comment(ref, "Plan approved:\n\n" + task["plan_md"])
+    sub_refs = {s["key"]: tracker.create(s["title"], p.sections[f"Subtask {s['key']}"], parent=ref)
+                for s in p.subtasks}
+
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        store.update_task(db, task_id, instance=instance, ext_ref=ref)
+        add_prs(db, task_id, p.prs)
+        ids = {}
+        for s in p.subtasks:
+            body = p.sections[f"Subtask {s['key']}"]
+            sub_plan = f"---\n{yaml.safe_dump({'prs': s.get('prs') or []}, sort_keys=False)}---\n" \
+                       f"## Spec\n{p.sections.get('Spec', '')}\n\n## Subtask {s['key']}\n{body}\n"
+            ids[s["key"]] = store.add_task(db, title=s["title"], body=body, source=f"plan:{task_id}", state="approved",
+                                           parent_id=task_id, instance=instance, ext_ref=sub_refs[s["key"]],
+                                           priority=task["priority"], plan_md=sub_plan)
+            add_prs(db, ids[s["key"]], s.get("prs") or [])
+        for s in p.subtasks:
+            for b in s.get("blocked_by") or []:
+                blocker = ids.get(b) or (db.execute("SELECT id FROM tasks WHERE ext_ref=?", (b,)).fetchone() or [None])[0]
+                if blocker:
+                    db.execute("INSERT INTO deps VALUES (?, ?)", (ids[s["key"]], blocker))
+                else:  # ponytail: unknown external blocker only noted; implicit pull comes with issue 12
+                    note(db, f"blocked by {b} (not imported)", task_id=ids[s["key"]])
+        store.transition(db, task_id, "approved")
+        db.execute("COMMIT")
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+
+
+def add_prs(db, task_id, prs):
+    for pr in prs:
+        db.execute("INSERT INTO prs (task_id, key, repo, depends_on) VALUES (?,?,?,?)",
+                   (task_id, pr["key"], pr["repo"], json.dumps(pr.get("depends_on") or [])))
+
+
+def replan(db, task_id, reason=None):
+    if store.get_task(db, task_id)["state"] != "planned":
+        raise Invalid(f"task {task_id} is not planned")
+    store.transition(db, task_id, "new")
+    note(db, f"replan requested: {reason or 'no reason given'}", task_id=task_id)
+
+
+INBOX = {"accept": "new", "reject": "rejected"}
+ACTIONS = [*INBOX, "approve", "replan"]
+
+
+def act(db, cfg, task_id, action, **params):
     if action not in ACTIONS:
         raise Invalid(f"unknown action {action}")
-    if not store.get_task(db, task_id):
+    task = store.get_task(db, task_id)
+    if not task:
         raise NotFound(f"task {task_id} not found")
-    if action in ("accept", "reject") and store.get_task(db, task_id)["state"] != "proposed":
-        raise Invalid(f"task {task_id} is not in the inbox")
     try:
-        store.transition(db, task_id, ACTIONS[action])
-    except store.InvalidTransition as e:
+        if action in INBOX:
+            if task["state"] != "proposed":
+                raise Invalid(f"task {task_id} is not in the inbox")
+            store.transition(db, task_id, INBOX[action])
+        elif action == "approve":
+            approve(db, cfg, task_id)
+        elif action == "replan":
+            replan(db, task_id, params.get("reason"))
+    except (store.InvalidTransition, plan.PlanError, platforms.PlatformError) as e:
         raise Invalid(str(e)) from e

@@ -63,3 +63,8 @@ def test_post_task_and_actions(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         post(server + "/api/tasks", {"input": ""})
     assert e.value.code == 400
+
+
+def test_task_detail_has_notes_prs_runs(server):
+    data = json.loads(get(server + "/api/tasks/1")[2])
+    assert data["notes"] == [] and data["prs"] == [] and data["runs"] == [] and data["deps"] == []
