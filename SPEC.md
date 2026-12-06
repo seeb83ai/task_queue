@@ -1,6 +1,6 @@
 # tq – Specification
 
-Based on `CONCEPT.md` (the why and the behaviour). This document defines the **contracts**: layout, schema, states, CLI, agent interface, module interfaces, HTTP API, tests. Config reference: `config.example.yaml`.
+Based on `CONCEPT.md` (the why and the behaviour). This document defines the **contracts**: layout, schema, states, CLI, agent interface, module interfaces, HTTP API, tests. Config reference: `src/tq/config.example.yaml`.
 
 Development is TDD: every behaviour below starts with a failing test.
 
@@ -115,6 +115,9 @@ States: `proposed, rejected, new, planning, planned, approved, implementing, in_
 | `implementing` | `in_review` | checks green, all PRs pushed and opened |
 | `in_review` | `mergeable` | every PR of the task is `mergeable` or `merged` |
 | `in_review`/`mergeable` | `done` | every PR `merged` and every subtask `done` |
+| `planning` | `new` | recovery: plan run lost |
+| `implementing` | `approved` | recovery: implement run lost |
+| `mergeable` | `in_review` | approval or green CI lost (new push, dismissed review) |
 | any non-terminal | `cancelled` | `tq cancel`, ticket closed/reassigned |
 | any non-terminal | `failed` | unrecoverable error (reason in `error`) |
 

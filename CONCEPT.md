@@ -1,6 +1,6 @@
 # tq – Task Queue Service: Concept
 
-Status: concept agreed, input for spec and plan. Original idea: `PROJECT.md`. Config reference: `config.example.yaml`.
+Status: concept agreed, input for spec and plan. Original idea: `PROJECT.md`. Config reference: `src/tq/config.example.yaml`.
 
 ## 1. Goal
 

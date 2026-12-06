@@ -1,6 +1,6 @@
 ---
 title: "Walking skeleton: add, list and see a task"
-status: open
+status: done
 type: AFK
 labels: [needs-triage]
 blocked_by: []
@@ -16,12 +16,12 @@ Includes `pyproject.toml` (console script `tq`), `config.py` (load + resolve), `
 
 ## Acceptance criteria
 
-- [ ] `tq init` creates the config from the example (if missing) and the DB
-- [ ] `tq add "some idea"` creates a task in state `new` with `source=user`
-- [ ] `tq list` / `tq show <id>` (also `--json`) show it
-- [ ] `store.transition` rejects every transition not in SPEC §4 (unit test over the whole table)
-- [ ] `tq serve` serves the board; the task shows in column `new`
-- [ ] pytest (unit + integration), `node --test tests/js` and one Playwright e2e test run green
+- [x] `tq init` creates the config from the example (if missing) and the DB
+- [x] `tq add "some idea"` creates a task in state `new` with `source=user`
+- [x] `tq list` / `tq show <id>` (also `--json`) show it
+- [x] `store.transition` rejects every transition not in SPEC §4 (unit test over the whole table)
+- [x] `tq serve` serves the board; the task shows in column `new`
+- [x] pytest (unit + integration), `node --test tests/js` and one Playwright e2e test run green
 
 ## Blocked by
 

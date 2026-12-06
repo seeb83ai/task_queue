@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tq</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --line: #e3e5e8; --muted: #6b7280; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #1b1e24; --line: #2a2e36; --muted: #9aa0aa; } }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); }
+  header { padding: 12px 20px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  #board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); gap: 12px; padding: 16px 20px; overflow-x: auto; }
+  .column h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  .card .meta { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>tq</header>
+<main id="board"></main>
+<script type="module">import { init } from "/dashboard.js"; init();</script>
+</body>
+</html>

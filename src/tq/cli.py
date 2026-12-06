@@ -1,0 +1,68 @@
+"""`tq` command line. No logic of its own: it calls store / web."""
+import argparse
+import json
+import sys
+
+from tq import config, store
+
+EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND = 0, 1, 2
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="tq")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="create config (if missing) and DB")
+    sub.add_parser("serve", help="run the daemon and dashboard")
+    a = sub.add_parser("add", help="add an idea or ticket")
+    a.add_argument("input")
+    a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
+    ls = sub.add_parser("list")
+    ls.add_argument("--state")
+    ls.add_argument("--json", action="store_true")
+    sh = sub.add_parser("show")
+    sh.add_argument("id", type=int)
+    sh.add_argument("--json", action="store_true")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    cfg = config.load()
+    if args.cmd == "init":
+        p = config.path()
+        if not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(config.EXAMPLE.read_text())
+        store.connect(config.db_path(cfg))
+        print(f"config: {p}\ndb: {config.db_path(cfg)}")
+        return EXIT_OK
+    if args.cmd == "serve":
+        from tq import web
+        svc = cfg.get("service", {}).get("dashboard", {})
+        host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
+        print(f"dashboard: http://{host}:{port}")
+        web.start(config.db_path(cfg), host, port).thread.join()
+        return EXIT_OK
+
+    db = store.connect(config.db_path(cfg))
+    if args.cmd == "add":
+        title = args.input.strip().splitlines()[0][:120]
+        print(store.add_task(db, title=title, body=args.input, source="user", state="new",
+                             priority=args.priority))
+    elif args.cmd == "list":
+        tasks = store.list_tasks(db, args.state)
+        if args.json:
+            print(json.dumps(tasks, indent=2))
+        for t in [] if args.json else tasks:
+            print(f"{t['id']:>4}  {t['priority']}  {t['state']:<12} {t['title']}")
+    elif args.cmd == "show":
+        task = store.get_task(db, args.id)
+        if not task:
+            print(f"task {args.id} not found", file=sys.stderr)
+            return EXIT_NOT_FOUND
+        print(json.dumps(task, indent=2) if args.json else "\n".join(f"{k}: {v}" for k, v in task.items()))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

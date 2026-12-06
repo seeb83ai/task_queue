@@ -1,0 +1,21 @@
+[project]
+name = "tq"
+version = "0.1.0"
+description = "Task queue service: plan, implement, review and merge with Claude Code agents"
+requires-python = ">=3.12"
+dependencies = ["pyyaml>=6"]
+
+[project.scripts]
+tq = "tq.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-playwright>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: needs real services (deselected by default)"]
+addopts = "-m 'not live'"
