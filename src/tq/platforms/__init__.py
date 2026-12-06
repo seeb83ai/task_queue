@@ -1,12 +1,12 @@
 """Platform registry: config `type` -> class. A platform implements Tracker and/or Vcs (SPEC §7)."""
 import re
 
-from tq.platforms import github
+from tq.platforms import github, gitlab
 from tq.platforms.fake import Fake
 from tq.platforms.files import Files
 
-REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub}
-WEB_HOST = {"github": github.web_host}
+REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub, "gitlab": gitlab.GitLab}
+WEB_HOST = {"github": github.web_host, "gitlab": gitlab.web_host}
 ISSUE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?issues/(\d+)$")
 PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
 
