@@ -40,3 +40,11 @@ def test_missing_token_is_a_clear_error(monkeypatch):
     monkeypatch.delenv("NOPE_TOKEN", raising=False)
     with pytest.raises(platforms.PlatformError, match="NOPE_TOKEN is not set"):
         platforms.token({"token_env": "NOPE_TOKEN"}, "GITHUB_TOKEN")
+
+
+def test_tracker_events_survive_yaml_on_as_boolean():
+    import yaml
+    tracker = yaml.safe_load("on:\n  in_review: { add_label: review }\n")   # YAML 1.1: `on` is True
+    assert platforms.events(tracker) == {"in_review": {"add_label": "review"}}
+    assert platforms.events({"on": {"done": {"close": True}}}) == {"done": {"close": True}}
+    assert platforms.events({}) == {}

@@ -100,7 +100,7 @@ class GitHub:
 
     def emit(self, ref, event):
         project, n = split_ref(ref)
-        action = self.tracker.get("on", {}).get(event) or {}
+        action = platforms.events(self.tracker).get(event) or {}
         if event == "in_progress" and self.tracker.get("assignee"):
             who = self.me() if self.tracker["assignee"] == "me" else self.tracker["assignee"]
             self._send("POST", f"/repos/{project}/issues/{n}/assignees", {"assignees": [who]})

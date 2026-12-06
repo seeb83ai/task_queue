@@ -13,6 +13,11 @@ JIRA_KEY = re.compile(r"^([A-Z][A-Z0-9]+)-\d+$")
 PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
 
 
+def events(tracker):
+    """tracker.on; PyYAML reads the key `on` as the boolean True (YAML 1.1)."""
+    return tracker.get("on") or tracker.get(True) or {}
+
+
 def token(inst, default_env):
     """API token from the instance's token_env; a clear error instead of an empty auth header."""
     env = inst.get("token_env", default_env)

@@ -103,7 +103,7 @@ class Jira:
         self._send("POST", f"/issue/{ref}/comment", json={"body": self._body(text)})
 
     def emit(self, ref, event):
-        action = self.tracker.get("on", {}).get(event) or {}
+        action = platforms.events(self.tracker).get(event) or {}
         if event == "in_progress" and self.tracker.get("assignee") == "me":
             self._send("PUT", f"/issue/{ref}/assignee", json={"accountId" if self.cloud else "name": self.me()})
         if name := action.get("transition"):

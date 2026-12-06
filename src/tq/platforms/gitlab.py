@@ -89,7 +89,7 @@ class GitLab:
 
     def emit(self, ref, event):
         p, iid = split_ref(ref)
-        action = self.tracker.get("on", {}).get(event) or {}
+        action = platforms.events(self.tracker).get(event) or {}
         body = {}
         if event == "in_progress" and self.tracker.get("assignee") == "me":
             body["assignee_ids"] = [self._user()["id"]]
