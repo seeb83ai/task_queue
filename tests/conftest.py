@@ -9,6 +9,13 @@ def no_real_usage(monkeypatch):
     monkeypatch.setattr(usage, "_read", lambda: "")
 
 
+@pytest.fixture(autouse=True)
+def no_agent_context(tmp_path, monkeypatch):
+    """pytest may run inside a tq session folder (.tq-run): never let that make tests agent-side."""
+    monkeypatch.delenv("TQ_RUN_ID", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     """Isolated config + DB for one test."""

@@ -1,3 +1,4 @@
+import pytest
 import json
 
 from tq import cli
@@ -145,3 +146,83 @@ def test_repo_add_agent_failure_keeps_going(env, cfg, repo, fake_claude, monkeyp
     assert cli.main(["repo", "add", str(repo), "--yes"]) == 0
     assert "checks" not in yaml.safe_load((env / "repos.yaml").read_text())[0]
     assert "not trusted" in capsys.readouterr().err
+
+
+# --- agent context: user commands are refused ---------------------------------------------
+
+GATE = "is a user command"
+USER_CMDS = [["accept", "1"], ["reject", "1"], ["approve", "1"], ["retry", "1"], ["cancel", "1"],
+             ["replan", "1"], ["priority", "1", "P0"], ["pause"], ["pause", "1"], ["resume"], ["resume", "1"],
+             ["init"], ["install-service"]]
+
+
+def agent_setup(env, monkeypatch):
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="proposed")
+    run_id = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
+    monkeypatch.setenv("TQ_RUN_ID", str(run_id))
+    return db, run_id
+
+
+def snapshot(db):
+    return [tuple(r) for r in db.execute("SELECT * FROM tasks")], [tuple(r) for r in db.execute("SELECT * FROM meta")]
+
+
+@pytest.mark.parametrize("cmd", USER_CMDS + [["repo", "add", "REPO", "--no-agent"]], ids=" ".join)
+def test_agent_cannot_run_user_commands(env, cfg, repo, capsys, monkeypatch, cmd):
+    db, _ = agent_setup(env, monkeypatch)
+    monkeypatch.setenv("HOME", str(env))
+    before = snapshot(db)
+    code = cli.main([str(repo) if c == "REPO" else c for c in cmd])
+    assert code == 1 and GATE in capsys.readouterr().err
+    assert snapshot(db) == before
+    assert not (env / ".config/systemd").exists()
+
+
+@pytest.mark.parametrize("cmd", [c for c in USER_CMDS if c[0] not in ("init", "install-service")]
+                         + [["repo", "add", "REPO", "--no-agent"]], ids=" ".join)
+def test_user_commands_not_gated_without_agent_context(env, cfg, repo, capsys, cmd):
+    from tq import store
+    store.add_task(store.connect(env / "tq.db"), title="t", source="user", state="proposed")
+    cli.main([str(repo) if c == "REPO" else c for c in cmd])
+    assert GATE not in capsys.readouterr().err
+
+
+def test_tq_run_file_makes_agent_context(env, cfg, capsys, monkeypatch):
+    agent_setup(env, monkeypatch)
+    monkeypatch.delenv("TQ_RUN_ID")
+    (env / ".tq-run").write_text("1\n")
+    sub = env / "a" / "b"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+    assert cli.main(["approve", "1"]) == 1 and GATE in capsys.readouterr().err
+
+
+def test_agent_add_is_always_proposed(env, capsys, monkeypatch):
+    _, run_id = agent_setup(env, monkeypatch)
+    assert cli.main(["add", "Idea"]) == 0
+    assert cli.main(["add", "Other", "--source", "user"]) == 0
+    capsys.readouterr()
+    tasks = json.loads(run(capsys, "list", "--json")[1])[1:]
+    assert [(t["title"], t["state"], t["source"]) for t in tasks] == [
+        ("Idea", "proposed", f"agent:{run_id}"), ("Other", "proposed", f"agent:{run_id}")]
+
+
+def test_agent_commands_still_work(env, cfg, capsys, monkeypatch):
+    from tq import store
+    db, run_id = agent_setup(env, monkeypatch)
+    assert cli.main(["note", "hello"]) == 0
+    assert db.execute("SELECT text FROM notes").fetchone()[0] == "hello"
+    assert cli.main(["done"]) == 0
+    assert store.get_run(db, run_id)["result"] == "done"
+    assert cli.main(["add", "Idea", "--proposed"]) == 0
+    assert cli.main(["list"]) == 0 and cli.main(["show", "1"]) == 0 and cli.main(["repo", "list"]) == 0
+    assert cli.main(["pr", "reply", "1", "x"]) == 1
+    err = capsys.readouterr().err
+    assert GATE not in err and "PR fix session" in err
+    good = env / "good.md"
+    good.write_text("---\nprs: [{key: a, repo: api}]\n---\n## Spec\n## PR a\n")
+    store.update_task(db, 1, state="planning")
+    assert cli.main(["plan", "submit", str(good)]) == 0
+    assert GATE not in capsys.readouterr().err
