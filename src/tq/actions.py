@@ -302,7 +302,7 @@ def resume(db):
 
 
 def cancel(db, task_id, reason="cancelled by the user"):
-    """Stop running agents and cancel. PRs stay open on the platform (the user decides) and are marked closed in tq."""
+    """Stop running agents and cancel. PRs are marked closed in tq; the merge step closes them on the platform and removes worktrees and branches."""
     with store.tx(db):
         store.transition(db, task_id, "cancelled")   # guard first: a lost race changes nothing
         runs = db.execute("SELECT * FROM runs WHERE task_id=? AND result IN ('running','rate_limited')",

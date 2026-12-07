@@ -1,4 +1,4 @@
-"""Step 5: merge mergeable PRs (if automerge), then clean up and complete tasks. Manual merges count too."""
+"""Step 5: merge mergeable PRs (if automerge), then clean up merged and cancelled work and complete tasks. Manual merges count too."""
 import json
 import shutil
 
@@ -62,6 +62,8 @@ def cleanup_pr(cfg, pr):
     repo = config.repos(cfg)[pr["repo"]]
     wt = config.worktree(cfg, pr["branch"], pr["repo"])
     if wt.exists():
+        if pr["number"] and pr["state"] != "merged":   # cancelled task: an unmerged PR is closed
+            platforms.get(cfg, repo["instance"]).close_pr(repo.get("project", pr["repo"]), pr["number"])
         git.remove(repo["path"], wt)
         git.delete_branch(repo["path"], pr["branch"])
         if not any(p.is_dir() for p in wt.parent.iterdir()):   # last repo of the session
@@ -69,7 +71,8 @@ def cleanup_pr(cfg, pr):
 
 
 def cleanup(db, cfg):
-    for pr in db.execute("SELECT * FROM prs WHERE state='merged' AND branch IS NOT NULL").fetchall():
+    for pr in db.execute("""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
+                            WHERE p.branch IS NOT NULL AND (p.state='merged' OR t.state='cancelled')""").fetchall():
         guarded(db, cfg, "cleanup", pr["id"], pr["task_id"], cleanup_pr, cfg, pr)
 
 

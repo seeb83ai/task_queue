@@ -282,3 +282,32 @@ def test_done_clears_attention(setup):
     merge.complete(db, cfg)
     t = store.get_task(db, tid)
     assert t["state"] == "done" and t["attention"] is None
+
+
+def test_cancel_implementing_task_cleans_up(setup, repo, env):
+    from tq import actions
+    db, cfg, fake, _ = setup
+    tid = store.add_task(db, title="Impl", source="user", state="implementing", instance="fake",
+                         ext_ref=fake.create("Impl", "", parent=None))
+    branch = f"tq/api-{tid}"
+    wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
+    sh("commit", "--allow-empty", "-qm", "x", cwd=wt)
+    git.push(repo, wt, branch)
+    db.execute("INSERT INTO prs (task_id, key, repo, branch, state, depends_on) VALUES (?,?,?,?,?,?)",
+               (tid, "api", "api", branch, "planned", "[]"))
+    actions.act(db, cfg, tid, "cancel")
+    merge.tick(db, cfg)
+    assert not wt.exists()
+    assert sh("branch", "--list", branch, cwd=repo) == ""
+    assert sh("ls-remote", "origin", branch, cwd=repo) == ""
+
+
+def test_cancel_closes_open_pr(setup, repo):
+    from tq import actions
+    db, cfg, fake, task_with_pr = setup
+    tid, wt = task_with_pr("Cancel me", state="ready", task_state="in_review")
+    actions.act(db, cfg, tid, "cancel")
+    merge.tick(db, cfg)
+    assert fake.prs()[0]["state"] == "closed"
+    assert not wt.exists()
+    assert sh("ls-remote", "origin", f"tq/api-{tid}", cwd=repo) == ""
