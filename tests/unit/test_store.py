@@ -66,3 +66,19 @@ def test_transition_stale_read_loses(db, monkeypatch):
         store.transition(db, tid, "mergeable")
     monkeypatch.undo()
     assert store.get_task(db, tid)["state"] == "done"
+
+
+def test_transition_loses_race(db, tmp_path, monkeypatch):
+    tid = task_in(db, "implementing")
+    real_now = store.now
+
+    def racing_now():
+        other = store.connect(tmp_path / "t.db")
+        other.execute("UPDATE tasks SET state='cancelled' WHERE id=?", (tid,))
+        other.close()
+        return real_now()
+
+    monkeypatch.setattr(store, "now", racing_now)
+    with pytest.raises(store.InvalidTransition):
+        store.transition(db, tid, "in_review")
+    assert store.get_task(db, tid)["state"] == "cancelled"

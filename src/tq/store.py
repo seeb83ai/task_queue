@@ -177,7 +177,7 @@ def transition(db, task_id, to):
     cur = db.execute("UPDATE tasks SET state=?, updated_at=? WHERE id=? AND state=?",
                      (to, now(), task_id, task["state"]))   # compare-and-set: other processes write too
     if cur.rowcount == 0:
-        raise InvalidTransition(f"task {task_id}: state changed concurrently")
+        raise InvalidTransition(f"task {task_id}: state changed from {task['state']}, not moved to {to}")
 
 
 @contextmanager

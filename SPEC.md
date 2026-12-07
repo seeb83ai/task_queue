@@ -235,6 +235,7 @@ class Tracker(Protocol):
 class Vcs(Protocol):
     def find_pr(self, repo, branch) -> tuple[int, str] | None   # open PR of the branch
     def open_pr(self, repo, branch, base, title, body, draft=True) -> tuple[int, str]
+    def close_pr(self, repo, number) -> None
     def status(self, repo, number, since_comment: str | None) -> PRStatus   # since_comment is inclusive (created_at >= since)
     def ci_log(self, repo, number, max_lines=200) -> str            # failed jobs only, tail
     def rerun_ci(self, repo, sha) -> int                             # GitHub/Fake only: re-run startup_failure workflow runs; GitLab never returns infra

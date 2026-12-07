@@ -122,6 +122,7 @@ def open_prs(db, cfg, task, prs):
     (name, paths), repos = worktrees(cfg, task, prs), config.repos(cfg)
     sections = plan_of(task).sections
     subtask = next((v for k, v in sections.items() if k.startswith("Subtask ")), "")
+    opened = []
     for pr in prs:
         if pr["number"]:
             continue
@@ -136,6 +137,23 @@ def open_prs(db, cfg, task, prs):
         number, url = vcs.find_pr(project, name) or vcs.open_pr(project, name, r.get("default_branch", "main"), title,
                                                                 body, draft=True)
         db.execute("UPDATE prs SET number=?, url=?, state='draft', pushed_sha=? WHERE id=?", (number, url, sha, pr["id"]))
+        opened.append({**pr, "number": number, "url": url})
+    return opened
+
+
+def close_opened(db, cfg, task, opened):
+    """The task ended while we pushed: close the PRs we just opened. Nobody has seen them."""
+    repos, stuck = config.repos(cfg), []
+    for pr in opened:
+        r = repos[pr["repo"]]
+        try:
+            platforms.get(cfg, r.get("instance")).close_pr(r.get("project", pr["repo"]), pr["number"])
+            db.execute("UPDATE prs SET state='closed' WHERE id=?", (pr["id"],))
+        except platforms.PlatformError:
+            stuck.append(pr["url"])
+    if stuck:
+        error = f"{task['error'] or ''}; could not close PRs: {' '.join(stuck)}"
+        store.update_task(db, task["id"], error=error[:500])
 
 
 def finish(db, cfg, run):
@@ -145,11 +163,20 @@ def finish(db, cfg, run):
     failure = run_checks(cfg, task, prs)
     if failure is None:
         try:
-            open_prs(db, cfg, task, prs)
+            opened = open_prs(db, cfg, task, prs)
         except (git.GitError, platforms.PlatformError) as e:
             store.update_task(db, task["id"], attention=f"{PR_FAILED}{e}"[:500])
             return
-        store.transition(db, task["id"], "in_review")
+        try:
+            store.transition(db, task["id"], "in_review")
+        except store.InvalidTransition:
+            task = store.get_task(db, task["id"])
+            if task["state"] not in store.TERMINAL:
+                raise
+            close_opened(db, cfg, task, opened)
+            store.update_run(db, run["id"], result="stopped")
+            agents.stop(run["session_id"])
+            return
         emit(db, cfg, task, "in_review")
         store.update_run(db, run["id"], result="stopped")
         agents.stop(run["session_id"], cfg)
