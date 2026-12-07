@@ -70,7 +70,7 @@ All steps are loops in one daemon `tq serve`. Concurrency limits: `limits.plan`,
 
 | Change | Reaction |
 |---|---|
-| Ticket closed, deleted or assigned to someone else | `cancelled`, stop running agents. Open PRs are only flagged. |
+| Ticket closed, deleted or assigned to someone else | `cancelled`, stop running agents. Open PRs stay open and are no longer watched or merged. |
 | Description changed before approval | Restart planning. A running session gets the diff by resume. |
 | Description changed after approval | `needs_user` (ignore / replan) |
 | New comment | Store as a note |

@@ -233,13 +233,14 @@ def resume(db):
 
 
 def cancel(db, task_id, reason="cancelled by the user"):
-    """Stop running agents and cancel. Open PRs are only noted: the user decides about them."""
+    """Stop running agents and cancel. PRs stay open on the platform (the user decides) and are marked closed in tq."""
     for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result='running'", (task_id,)).fetchall():
         if run["session_id"]:
             agents.stop(run["session_id"])
         store.update_run(db, run["id"], result="stopped")
     open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
                                          (task_id,))]
+    db.execute("UPDATE prs SET state='closed' WHERE task_id=? AND state IN ('draft','ready','mergeable')", (task_id,))
     store.update_task(db, task_id, attention=None,
                       error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
     store.transition(db, task_id, "cancelled")

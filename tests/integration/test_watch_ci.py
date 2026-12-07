@@ -50,6 +50,7 @@ def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
     assert len([c for c in fake_claude.calls() if "--bg" in c["argv"]]) == 1
 
     fake_claude.wait_idle()
+    fake.set_pr(1, ci="green")               # the push fixed it: no new round
     watch.tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
     assert sh("log", "-1", "--format=%s", f"origin/{BRANCH}", cwd=repo) == "fix"
@@ -132,3 +133,63 @@ def test_start_fix_worktree_failure_fails_run_and_sets_attention(setup, fake_cla
     runs = [r for r in store.list_table(db, "runs") if r["pr_id"] == ghost]
     assert [r["result"] for r in runs] == ["failed"]
     assert store.get_task(db, tid)["attention"]
+
+
+def bg_calls(fake_claude):
+    return [c for c in fake_claude.calls() if "--bg" in c["argv"]]
+
+
+def test_fix_round_counts_at_start(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="red")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert store.running_runs(db)
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1
+
+
+def test_agent_exits_without_done_five_times_then_needs_user(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    cfg["workflow"]["fix_rounds_per_pr"] = 5
+    fake.set_pr(1, ci="red")
+    fake_claude.behave("true")
+    for _ in range(5):
+        watch.tick(db, cfg)
+        fake_claude.wait_idle()
+        watch.tick(db, cfg)                 # idle -> waiting, WAITING attention
+        [run] = store.running_runs(db)
+        fake_claude.exit(run["session_id"])
+    watch.tick(db, cfg)
+    watch.tick(db, cfg)
+    assert len(bg_calls(fake_claude)) == 5
+    assert [r["result"] for r in store.list_table(db, "runs")] == ["failed"] * 5
+    assert "fix rounds" in store.get_task(db, tid)["attention"]
+
+
+@pytest.mark.parametrize("field,value", [("attention", "x"), ("paused", 1)])
+def test_attention_or_paused_task_is_skipped(setup, fake_claude, field, value):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute(f"UPDATE tasks SET {field}=? WHERE id=?", (value, tid))
+    fake.set_pr(1, ci="red")
+    watch.tick(db, cfg)
+    assert not store.list_table(db, "runs") and not bg_calls(fake_claude)
+
+
+@pytest.mark.parametrize("state", ["cancelled", "approved"])
+def test_task_not_in_review_is_skipped(setup, fake_claude, state):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("UPDATE tasks SET state=? WHERE id=?", (state, tid))
+    fake.set_pr(1, ci="red")
+    watch.tick(db, cfg)
+    assert not store.list_table(db, "runs")
+
+
+def test_cancel_stops_watching(setup, fake_claude):
+    from tq import actions
+    db, cfg, tid, pr, fake, _ = setup
+    actions.act(db, cfg, tid, "cancel")
+    fake.set_pr(1, ci="red")
+    watch.tick(db, cfg)
+    assert not store.list_table(db, "runs")
+    assert store.list_table(db, "prs")[0]["state"] == "closed"
+    assert fake.prs()[0].get("state") != "closed" and not fake.prs()[0].get("closed")

@@ -48,7 +48,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
 
 
 def finish_fix(db, cfg, run):
-    """The fix agent called `tq done`: push and count the round."""
+    """The fix agent called `tq done`: push."""
     pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
     repo = config.repos(cfg)[pr["repo"]]
     wt = worktree(cfg, pr)
@@ -58,7 +58,6 @@ def finish_fix(db, cfg, run):
         agents.stop(run["session_id"], cfg)
         return
     git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase")
-    db.execute("UPDATE prs SET fix_rounds=fix_rounds+1 WHERE id=?", (pr["id"],))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"], cfg)
 
@@ -179,6 +178,9 @@ def runs_tick(db, cfg):
 def tick(db, cfg):
     """Slow part (poll_interval_s): poll every tracked PR."""
     runs_tick(db, cfg)
-    for pr in db.execute(f"SELECT * FROM prs WHERE state IN {ACTIVE} AND number IS NOT NULL ORDER BY id").fetchall():
+    for pr in db.execute(f"""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
+                             WHERE p.state IN {ACTIVE} AND p.number IS NOT NULL
+                             AND t.state IN ('in_review','mergeable') AND t.attention IS NULL AND t.paused=0
+                             ORDER BY p.id""").fetchall():
         guarded(db, cfg, "poll", pr["id"], pr["task_id"], poll, db, cfg, dict(pr))
     update_task_states(db)
