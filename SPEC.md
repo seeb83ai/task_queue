@@ -61,6 +61,7 @@ CREATE TABLE tasks (
   plan_md TEXT,
   content_hash TEXT,
   error TEXT,                           -- last non-fatal error (e.g. tracker event failed)
+  run_floor INTEGER NOT NULL DEFAULT 0,  -- runs.id at the last `tq retry`; limits.max_runs_per_task counts runs above it
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   UNIQUE (instance, ext_ref)
 );
@@ -265,7 +266,7 @@ The templates in `prompts/` are filled with the task id, the ticket ref and url,
 
 ## 9. Steps (daemon loops)
 
-Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`). A tick does not start a new session when `meta.paused` is set, when rate-limit pause is active, or when `usage()` is at or above `stop_new_sessions_at_pct`.
+Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`). A tick does not start a new session when `meta.paused` is set, when rate-limit pause is active, when `usage()` is at or above `stop_new_sessions_at_pct`, when `usage()` is unknown (unless `limits.on_unknown_usage: allow`), or when `limits.max_runs_per_day` runs started in the last 24 h. The check uses usage that is at most 60 s old and runs before each single start, so one tick cannot overshoot a cap. A task with `limits.max_runs_per_task` runs since its last `tq retry` (`tasks.run_floor`) gets attention and starts no more runs. The plan step claims no `new` task while `limits.max_open_tasks` tasks are in `planning` … `mergeable`. Resumes of an existing run (check retry, plan resume) do not count.
 
 - **sync**: import `search()` results as `new`. For each open imported task, `fetch` and apply the change table of CONCEPT §5.0. Children of an epic or ticket are imported. Unknown `blocked_by` tickets are imported as `proposed` (`source=dependency:<id>`).
 - **plan**: claim `new` tasks (not epics) up to `limits.plan`. Create a detached worktree on `origin/<default>` for each repo involved (task.repo, otherwise all repos of the instance, using `add_dirs`). Start the `plan` session. When a run ends without a valid submit: retry once, then `needs_user`.
@@ -387,7 +388,8 @@ of the process that ran `claude --bg`. Consequences:
 ### Subscription usage
 `claude -p --output-format json /usage` answers locally, without a model call (`num_turns: 0`). Its `result` text has
 `Current session: 70% used` and `Current week (all models): 24% used`. tq parses both lines and caches the answer for
-5 minutes. Without a subscription the lines are missing, and tq does not throttle.
+5 minutes (60 s before a session start). Without a subscription the lines are missing, and the usage is unknown. Unknown
+usage stops new sessions. With API-key billing, set `limits.on_unknown_usage: allow`; the run caps still apply.
 
 ### Not known yet
 - How a rate-limited background session looks in `claude agents --json`.

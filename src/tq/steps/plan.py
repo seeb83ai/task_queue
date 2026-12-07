@@ -2,12 +2,13 @@
 import shutil
 
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, fail_start, may_start, notes, render, watch
+from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
 }
 
+OPEN = ("planning", "planned", "approved", "implementing", "in_review", "mergeable")   # WIP: max_open_tasks
 
 
 def session(task_id):
@@ -98,14 +99,20 @@ def tick(db, cfg):
             watch(db, run, agents.status(run["session_id"], sessions), back_state="new")
     cleanup(db, cfg)
 
-    free = cfg.get("limits", {}).get("plan", 2) - len(store.running_runs(db, "plan")) if may_start(db, cfg) else 0
+    limits = cfg.get("limits", {})
+    open_tasks = db.execute(f"SELECT COUNT(*) FROM tasks WHERE kind='task' AND state IN {OPEN}").fetchone()[0]
+    free = min(limits.get("plan", 2) - len(store.running_runs(db, "plan")), limits.get("max_open_tasks", 20) - open_tasks)
     candidates = db.execute("""SELECT id FROM tasks WHERE state='new' AND kind='task' AND attention IS NULL
-                               AND paused=0 AND plan_mode!='none' ORDER BY priority, created_at, id LIMIT ?""",
-                            (max(free, 0),)).fetchall()
+                               AND paused=0 AND plan_mode!='none' ORDER BY priority, created_at, id""").fetchall()
     for (task_id,) in candidates:
+        if free <= 0 or not may_start(db, cfg):
+            break
+        if over_task_cap(db, cfg, task_id):
+            continue
         run_id = store.claim(db, task_id, from_state="new", to_state="planning", role="plan")
         if run_id is None:
             continue
+        free -= 1
         try:
             store.update_run(db, run_id, session_id=start(db, cfg, store.get_task(db, task_id), run_id))
         except Exception as e:  # noqa: BLE001 – a run without a session is a zombie

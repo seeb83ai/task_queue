@@ -86,7 +86,8 @@ def test_global_pause(server):
 
 def test_state_has_limits_and_usage(server):
     data = json.loads(get(server + "/api/state")[2])
-    assert data["limits"]["implement"] == [0, 5] and data["usage"] is None
+    assert data["limits"]["implement"] == [0, 5]
+    assert data["usage"] == {"session_pct": 0.0, "weekly_pct": 0.0} and data["throttled"] is None
 
 
 def raw(url, method, path, headers, body=None):

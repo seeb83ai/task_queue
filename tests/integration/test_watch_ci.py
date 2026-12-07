@@ -236,3 +236,12 @@ def test_fix_push_demotes_mergeable(setup, fake_claude, repo):
     sh("fetch", "-q", cwd=repo)
     row = store.list_table(db, "prs")[0]
     assert (row["state"], row["head_sha"]) == ("ready", sh("rev-parse", f"origin/{BRANCH}", cwd=repo))
+
+
+def test_fix_run_honours_task_cap(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    cfg["limits"]["max_runs_per_task"] = 1
+    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'implement', ?, 'stopped')", (tid, store.now()))
+    fake.set_pr(1, ci="red", log="boom")
+    watch.tick(db, cfg)
+    assert not [r for r in store.list_table(db, "runs") if r["role"] == "fix_ci"]

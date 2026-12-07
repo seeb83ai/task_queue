@@ -202,3 +202,26 @@ def test_unexpected_error_after_claim_fails_run_and_resets_task(setup, fake_clau
     implement.tick(db, cfg)
     t = store.get_task(db, tid)
     assert store.running_runs(db) == [] and t["state"] == "approved" and "KeyError" in t["attention"]
+
+
+def test_one_tick_does_not_overshoot_daily_cap(env, setup, fake_claude):
+    db, cfg, tid, _ = setup
+    tid2 = store.add_task(db, title="Second", source="user", state="planned", plan_md=store.get_task(db, tid)["plan_md"])
+    actions.act(db, cfg, tid2, "approve")
+    cfg["limits"]["max_runs_per_day"] = 1
+    fake_claude.behave("sleep 5")
+    implement.tick(db, cfg)
+    assert len(store.list_table(db, "runs")) == 1
+
+
+def test_task_cap_blocks_claim_until_retry(env, setup, fake_claude):
+    db, cfg, tid, _ = setup
+    cfg["limits"]["max_runs_per_task"] = 1
+    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'done')", (tid, store.now()))
+    fake_claude.behave("sleep 5")
+    implement.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "approved" and task["attention"].startswith("run cap 1 reached")
+    actions.retry(db, tid)
+    implement.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "implementing"

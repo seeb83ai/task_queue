@@ -6,7 +6,7 @@ def no_real_usage(monkeypatch):
     """Never ask the real `claude` for the user's subscription usage."""
     from tq import usage
     monkeypatch.setattr(usage, "_cache", None)
-    monkeypatch.setattr(usage, "_read", lambda: "")
+    monkeypatch.setattr(usage, "_read", lambda: "Current session: 0% used\nCurrent week (all models): 0% used")
 
 
 @pytest.fixture(autouse=True)

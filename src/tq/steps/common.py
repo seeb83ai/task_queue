@@ -66,13 +66,38 @@ def emit(db, cfg, task, event):
         store.update_task(db, task["id"], error=f"tracker event {event}: {e}"[:500])
 
 
-def may_start(db, cfg):
-    """New agent sessions only when not paused and below the usage threshold."""
+def start_blocker(db, cfg, usage_age=60):
+    """Why no new agent session may start now, or None when one may. usage_age: max age of the usage value in s."""
+    limits = cfg.get("limits", {})
     if store.get_meta(db, "paused"):
+        return "paused"
+    u = usage.usage(max_age=usage_age)
+    if u is None:
+        if limits.get("on_unknown_usage", "stop") != "allow":
+            return "usage unknown"
+    elif (pct := max(u.session_pct, u.weekly_pct)) >= limits.get("stop_new_sessions_at_pct", 90):
+        return f"usage {pct:g} %"
+    since = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
+    runs = db.execute("SELECT COUNT(*) FROM runs WHERE started_at > ?", (since,)).fetchone()[0]
+    if runs >= limits.get("max_runs_per_day", 40):
+        return f"{runs} runs in 24 h"
+    return None
+
+
+def may_start(db, cfg):
+    return start_blocker(db, cfg) is None
+
+
+def over_task_cap(db, cfg, task_id):
+    """True (and attention on the task) when the task used its runs since the last `tq retry`."""
+    cap = cfg.get("limits", {}).get("max_runs_per_task", 15)
+    runs = db.execute("SELECT COUNT(*) FROM runs WHERE task_id=? AND id > (SELECT run_floor FROM tasks WHERE id=?)",
+                      (task_id, task_id)).fetchone()[0]
+    if runs < cap:
         return False
-    u = usage.usage()
-    limit = cfg.get("limits", {}).get("stop_new_sessions_at_pct", 90)
-    return not (u and max(u.session_pct, u.weekly_pct) >= limit)
+    if not store.get_task(db, task_id)["attention"]:    # keep an earlier reason; the cap shows after `tq retry`
+        store.update_task(db, task_id, attention=f"run cap {cap} reached; tq retry allows {cap} more runs")
+    return True
 
 
 def guarded(db, cfg, kind, item_id, task_id, fn, *args):
