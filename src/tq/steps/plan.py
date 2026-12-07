@@ -2,7 +2,7 @@
 import shutil
 
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, may_start, notes, render, watch
+from tq.steps.common import db_file, fail_start, may_start, notes, render, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
@@ -105,10 +105,8 @@ def tick(db, cfg):
             continue
         try:
             store.update_run(db, run_id, session_id=start(db, cfg, store.get_task(db, task_id), run_id))
-        except (agents.AgentError, git.GitError) as e:
-            store.update_run(db, run_id, result="failed")
-            store.transition(db, task_id, "new")
-            store.update_task(db, task_id, attention=str(e)[:500])
+        except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
+            fail_start(db, run_id, task_id, e, "new")
     auto_approve(db, cfg)
 
 

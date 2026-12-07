@@ -244,7 +244,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 

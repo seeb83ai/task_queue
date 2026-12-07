@@ -2,18 +2,23 @@
 import logging
 import time
 import traceback
+from datetime import UTC, datetime, timedelta
 
 from tq import store
 from tq.steps import implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
+# ponytail: only the single-threaded daemon creates runs and a start never takes this long;
+# make it configurable if a second writer appears
+STALE_START = timedelta(minutes=10)
 
 
 def steps(cfg):
     poll = cfg.get("service", {}).get("poll_interval_s", 60)
     # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
     return [("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
-            ("watch", watch.tick, poll), ("merge", merge.tick, 5)]
+            ("watch", watch.tick, poll), ("merge", merge.tick, 5),
+            ("sweep", lambda db, cfg: recover(db, STALE_START), 60)]
 
 
 def run_due(db, cfg, step_list, last, now):
@@ -30,12 +35,16 @@ def run_due(db, cfg, step_list, last, now):
 RESUME_STATE = {"plan": ("planning", "new"), "implement": ("implementing", "approved")}
 
 
-def recover(db):
-    """At start: a run without a session never started (crash between claim and start).
+def recover(db, older_than=timedelta(0)):
+    """A run without a session never started (crash between claim and start, or a failed start).
+    At startup older_than=0 takes all; the sweep takes only runs older than STALE_START.
     Runs with sessions are adopted; the steps' session watching handles exited ones."""
-    for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL").fetchall():
+    cutoff = (datetime.now(UTC) - older_than).isoformat(timespec="seconds")
+    for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL AND started_at <= ?",
+                          (cutoff,)).fetchall():
         store.update_run(db, run["id"], result="failed")
         task = store.get_task(db, run["task_id"])
+        store.update_task(db, task["id"], attention=f"run {run['id']} ({run['role']}) never got a session; retry")
         if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
             store.transition(db, task["id"], RESUME_STATE[run["role"]][1])
 

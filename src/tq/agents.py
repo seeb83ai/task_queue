@@ -7,6 +7,7 @@ from pathlib import Path
 
 SECRET = re.compile(r".*_(TOKEN|SECRET|KEY)$")
 KEEP = ("ANTHROPIC_", "CLAUDE_")
+MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
 
 class AgentError(RuntimeError):
@@ -60,6 +61,10 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
     environment, so the run id also goes into .tq-run in the session folder."""
     # ponytail: one run file per session folder; two parallel PR fixes of one multi-repo task share it
     (Path(cwd) / ".tq-run").write_text(str(run_id))
+    if len(kw["prompt"].encode()) > MAX_ARG:   # per run: two parallel PR fixes can share one folder
+        f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
+        f.write_text(kw["prompt"])
+        kw["prompt"] = f"Read {f} and follow the instructions in it."
     p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, run_id=run_id, db=db, config=config),
                        capture_output=True, text=True)
     return parse_id(p.stdout + p.stderr)

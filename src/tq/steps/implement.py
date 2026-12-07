@@ -4,7 +4,7 @@ import subprocess
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, emit, may_start, notes, render, watch
+from tq.steps.common import db_file, emit, fail_start, may_start, notes, render, watch
 
 TAIL = 200
 
@@ -145,11 +145,9 @@ def tick(db, cfg):
         if run_id is None:
             continue
         free -= 1
-        task = store.get_task(db, task_id)
-        emit(db, cfg, task, "in_progress")
         try:
+            task = store.get_task(db, task_id)
+            emit(db, cfg, task, "in_progress")
             store.update_run(db, run_id, session_id=start(db, cfg, task, run_id))
-        except (agents.AgentError, git.GitError, platforms.PlatformError) as e:
-            store.update_run(db, run_id, result="failed")
-            store.transition(db, task_id, "approved")
-            store.update_task(db, task_id, attention=str(e)[:500])
+        except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
+            fail_start(db, run_id, task_id, e, "approved")

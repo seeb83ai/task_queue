@@ -152,3 +152,15 @@ def test_plan_session_stopped_while_implementation_runs(env, repo, cfg, fake_cla
     plan_step.tick(db, cfg)
     assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
     assert not (env / "wt" / f"plan-{tid}").exists()
+
+
+def test_unexpected_error_after_claim_fails_run_and_resets_task(env, cfg, repo, fake_claude, monkeypatch):
+    def e2big(*a, **k):
+        raise OSError(7, "Argument list too long")
+    monkeypatch.setattr("tq.agents.subprocess.run", e2big)
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Big", source="user", state="new")
+    plan_step.tick(db, cfg)
+    t = store.get_task(db, tid)
+    assert store.running_runs(db) == [] and t["state"] == "new" and "OSError" in t["attention"]
+    assert store.list_table(db, "runs")[0]["result"] == "failed"
