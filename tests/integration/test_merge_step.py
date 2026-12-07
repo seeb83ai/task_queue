@@ -271,3 +271,14 @@ def test_container_with_only_cancelled_subtasks_is_cancelled(setup):
     merge.tick(db, cfg)
     task = store.get_task(db, container)
     assert (task["state"], task["error"]) == ("cancelled", "all subtasks cancelled")
+
+
+def test_done_clears_attention(setup):
+    db, cfg, fake, task_with_pr = setup
+    cfg["instances"]["fake"]["automerge"] = False
+    tid, _ = task_with_pr("Human merges")
+    store.update_task(db, tid, attention="merge of x refused")
+    db.execute("UPDATE prs SET state='merged' WHERE task_id=?", (tid,))
+    merge.complete(db, cfg)
+    t = store.get_task(db, tid)
+    assert t["state"] == "done" and t["attention"] is None

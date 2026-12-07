@@ -86,6 +86,7 @@ def complete_task(db, cfg, task):
         return True
     if all(s == "merged" for s in prs) and all(s == "done" for s in kept):
         store.transition(db, task["id"], "done")
+        store.update_task(db, task["id"], attention=None)
         emit(db, cfg, dict(task), "done")
         rebase_dependents(db, cfg, task["id"])
         return True
