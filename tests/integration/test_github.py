@@ -304,3 +304,10 @@ def test_fetch_multi_assignee_with_me(gh):
 
 def test_fetch_multi_assignee_foreign(gh):
     assert _fetch_multi(gh, ["sam", "bo"]) == "sam"
+
+
+def test_close_pr(gh):
+    g, m = gh
+    r = m.patch("/repos/acme/api/pulls/9").respond(json={})
+    g.close_pr("acme/api", 9)
+    assert (r.calls[0].request.method, json.loads(r.calls[0].request.content)) == ("PATCH", {"state": "closed"})

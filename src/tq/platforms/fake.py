@@ -35,6 +35,9 @@ class Fake(Files):
         prs[number - 1].update(fields)
         self._save(prs)
 
+    def close_pr(self, project, number):
+        self.set_pr(number, state="closed")
+
     def _pr(self, number):
         return self.prs()[number - 1]
 

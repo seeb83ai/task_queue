@@ -3,7 +3,7 @@ import time
 import pytest
 import yaml
 
-from tq import actions, store
+from tq import actions, daemon, store
 from tq.platforms import PlatformError
 from tq.platforms.fake import Fake
 from tq.steps import implement
@@ -372,3 +372,28 @@ def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
     assert "finish" in err and "claude stop failed" in err
     implement.tick(db, cfg)
     assert calls.count("old1") == 1
+
+
+def test_cancel_between_push_and_transition_closes_new_prs(env, setup, fake_claude, monkeypatch):
+    db, cfg, tid, fake = setup
+    db2 = store.connect(env / "tq.db")
+    real = Fake.open_pr
+
+    def open_then_cancel(self, *a, **kw):
+        result = real(self, *a, **kw)
+        actions.act(db2, cfg, tid, "cancel")
+        return result
+    monkeypatch.setattr(Fake, "open_pr", open_then_cancel)
+
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    daemon.run_due(db, cfg, [("implement", implement.tick, 0)], {}, 0)
+
+    task = store.get_task(db, tid)
+    assert task["state"] == "cancelled"
+    assert fake.prs()[0]["state"] == "closed"
+    assert store.list_table(db, "prs")[0]["state"] == "closed"
+    assert fake.fetch(task["ext_ref"]).status != "in_review"
+    assert any("stop" in c["argv"] for c in fake_claude.calls())
+    assert store.list_table(db, "runs")[0]["result"] == "stopped"

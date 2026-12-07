@@ -172,3 +172,10 @@ def test_me_equals_fetch_assignee_for_same_user(gl):
     m.get(f"/projects/{P}/issues/4/links").respond(json=[])
     m.get(f"/projects/{P}/issues/4/notes").respond(json=[])
     assert g.me() == g.fetch("group/api#4").assignee == "Sam-Dev"
+
+
+def test_close_mr(gl):
+    g, m = gl
+    r = m.put(f"/projects/{P}/merge_requests/3").respond(json={})
+    g.close_pr("group/api", 3)
+    assert (r.calls[0].request.method, json.loads(r.calls[0].request.content)) == ("PUT", {"state_event": "close"})

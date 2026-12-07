@@ -116,6 +116,9 @@ class GitLab:
         mrs = self._get(f"/projects/{quote(project, safe='')}/merge_requests", source_branch=branch, state="opened")
         return (mrs[0]["iid"], mrs[0]["web_url"]) if mrs else None
 
+    def close_pr(self, project, iid):
+        self._send("PUT", self._mr(project, iid), {"state_event": "close"})
+
     def status(self, project, iid, since):
         mr = self._get(self._mr(project, iid))
         head = mr.get("head_pipeline") or {}
