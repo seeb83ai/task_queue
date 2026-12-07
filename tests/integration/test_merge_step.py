@@ -75,6 +75,23 @@ def test_native_merge_is_requested_once(setup):
     assert store.get_task(db, tid)["state"] == "mergeable"
 
 
+def test_native_merge_is_requested_again_after_push(setup):
+    db, cfg, fake, task_with_pr = setup
+    cfg["instances"]["fake"]["merge_via"] = "native"
+    task_with_pr("Native")
+    old = store.list_table(db, "prs")[0]["head_sha"]
+    merge.tick(db, cfg)
+    assert fake.prs()[0]["merge_requested"]["sha"] == old
+    assert store.list_table(db, "prs")[0]["merge_requested_at"]
+    new = "b" * 40
+    fake.set_pr(1, sha=new, merge_requested=None)             # push: platform cancels auto-merge
+    watch.tick(db, cfg)
+    row = store.list_table(db, "prs")[0]
+    assert (row["head_sha"], row["state"], row["merge_requested_at"]) == (new, "ready", None)
+    watch.tick(db, cfg); merge.tick(db, cfg)
+    assert fake.prs()[0]["merge_requested"]["sha"] == new
+
+
 def test_depends_on_order(setup):
     db, cfg, fake, task_with_pr = setup
     tid, _ = task_with_pr("Two PRs", key="api")

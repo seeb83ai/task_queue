@@ -122,8 +122,9 @@ def now():
 
 
 def new_head(db, pr_id, sha):
-    """A new commit is the PR head: its CI and mergeability are unknown."""
-    db.execute("""UPDATE prs SET head_sha=?, head_sha_at=?, ci=NULL,
+    """A new commit is the PR head: its CI and mergeability are unknown.
+    It also needs a new merge request: the platform may cancel auto-merge on a push."""
+    db.execute("""UPDATE prs SET head_sha=?, head_sha_at=?, ci=NULL, merge_requested_at=NULL,
                   state=CASE WHEN state='mergeable' THEN 'ready' ELSE state END WHERE id=?""", (sha, now(), pr_id))
 
 
