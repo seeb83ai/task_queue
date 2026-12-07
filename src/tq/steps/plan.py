@@ -55,10 +55,14 @@ def cleanup(db, cfg):
     for run in db.execute("""SELECT r.* FROM runs r WHERE r.role='plan' AND r.result!='running'
                              AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.role='plan' AND x.result='running')"""):
         task = store.get_task(db, run["task_id"])
+        stopped = run["result"] == "done" and run["session_id"]
+        if stopped:   # the session must not outlive its worktree
+            agents.stop(run["session_id"], cfg)
+            store.update_run(db, run["id"], result="stopped")
         for name, repo in config.repos(cfg).items():
             path = worktree_path(cfg, name, task["id"])
             if path.exists():
-                if run["session_id"]:
+                if run["session_id"] and not stopped:
                     agents.stop(run["session_id"], cfg)
                 git.remove(repo["path"], path)
         shutil.rmtree(config.session_dir(cfg, session(task["id"])), ignore_errors=True)
