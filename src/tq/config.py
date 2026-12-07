@@ -1,5 +1,6 @@
 """Config loading. Paths can be overridden by TQ_CONFIG / TQ_DB."""
 import os
+import re
 from importlib.resources import files
 from pathlib import Path
 
@@ -22,7 +23,47 @@ def load():
     cfg = yaml.safe_load(p.read_text() if p.exists() else EXAMPLE.read_text()) or {}
     added = yaml.safe_load(repos_file().read_text()) if repos_file().exists() else []
     cfg["repos"] = (cfg.get("repos") or []) + (added or [])
+    validate(cfg)
     return cfg
+
+
+class ConfigError(ValueError):
+    pass
+
+
+# ponytail: prefix list, not a shell parser. It catches the obvious entries in an old or hand-written
+# allowlist; the real boundary is agents.sandbox (an isolated tq and Claude background service).
+RUNS_CODE = {"uv", "npm", "npx", "pnpm", "yarn", "make", "pytest", "python", "node", "bash", "sh"}
+RUNS_CODE_PREFIX = ("git rebase", "git config", "git -c", "git --git-dir", "git --exec-path")
+SAFE_PREFIX = ("git rebase --continue", "git rebase --abort")
+
+
+def unsafe(entry):
+    """True when an allowed_tools entry lets an agent run repository code or change git config."""
+    if entry in ("Bash", "Bash(*)"):
+        return True
+    m = re.fullmatch(r"Bash\((.*)\)", entry)
+    if not m:
+        return False
+    cmd = m[1]
+    cmd = re.sub(r"^git -C \S+ ", "git ", cmd)   # check `git -C <dir> x` like `git x`
+    if cmd.rstrip("* ") in ("", "git", "git -C"):
+        return True
+    if cmd.startswith(SAFE_PREFIX):
+        return False
+    word = re.sub(r"[\d.*]+$", "", cmd.split()[0])  # python3, pytest*
+    return word in RUNS_CODE or cmd.startswith(RUNS_CODE_PREFIX)
+
+
+def validate(cfg):
+    """Without agents.sandbox, refuse allowlist entries that run code. Lists every bad entry at once."""
+    agents = cfg.get("agents") or {}
+    if agents.get("sandbox"):
+        return
+    bad = [e for e in agents.get("allowed_tools") or [] if unsafe(str(e))]
+    if bad:
+        raise ConfigError("\n".join([f'agents.allowed_tools: "{e}" runs repository code as you.' for e in bad] + [
+            "Remove these entries, or set agents.sandbox: true after you isolate tq (see README, Security notes)."]))
 
 
 def db_path(cfg):

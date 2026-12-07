@@ -67,7 +67,11 @@ def main(argv=None):
         name = "tq repo add" if args.cmd == "repo" else f"tq {args.cmd}"
         print(f"{name} is a user command; agents may only use: {AGENT_HELP}", file=sys.stderr)
         return EXIT_INVALID
-    cfg = config.load()
+    try:
+        cfg = config.load()
+    except config.ConfigError as e:
+        print(e, file=sys.stderr)
+        return EXIT_INVALID
     if args.cmd == "init":
         p = config.path()
         if not p.exists():

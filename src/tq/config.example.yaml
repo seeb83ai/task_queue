@@ -28,25 +28,44 @@ models:
 # Applies to every agent in every repo.
 agents:
   permission_mode: auto          # Claude Code classifier approves safe commands; acceptEdits stops at every unlisted command
+  # true only when tq and Claude's background service run isolated (container or separate user
+  # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it. With false, tq refuses
+  # allowlist entries that run repository code (uv, npm, make, git rebase, ...).
+  sandbox: false
+  # In auto mode, other commands still reach the classifier: agents can still run tests.
   allowed_tools:
     - "Bash(tq *)"
-    - "Bash(git -C *)"         # agents work from the session folder
+    - "Bash(git -C * status*)"   # agents work from the session folder
+    - "Bash(git -C * diff*)"
+    - "Bash(git -C * log*)"
+    - "Bash(git -C * add*)"
+    - "Bash(git -C * commit*)"
+    - "Bash(git -C * rebase --continue*)"
     - "Bash(git status*)"
     - "Bash(git diff*)"
     - "Bash(git log*)"
     - "Bash(git add*)"
     - "Bash(git commit*)"
-    - "Bash(git rebase*)"
-    - "Bash(npm *)"
-    - "Bash(pnpm *)"
-    - "Bash(pytest*)"
-    - "Bash(uv *)"
-    - "Bash(make *)"
+  # Best effort: rules match from the start of the command only. This is not a security boundary.
   disallowed_tools:
     - "Bash(git push*)"        # the service pushes, never the agent
     - "Bash(git -C * push*)"
     - "Bash(git reset --hard*)"
     - "Bash(rm -rf*)"
+    - "Bash(git -c *)"
+    - "Bash(git -C * -c *)"
+    - "Bash(git --git-dir*)"
+    - "Bash(git -C * --git-dir*)"
+    - "Bash(git config*)"
+    - "Bash(git -C * config*)"
+    - "Bash(git rebase --exec*)"
+    - "Bash(git -C * rebase --exec*)"
+    - "Bash(git rebase -x*)"
+    - "Bash(git -C * rebase -x*)"
+    - "Bash(gh *)"
+    - "Read(~/.config/tq/**)"
+    - "Read(~/.ssh/**)"
+    - "Read(~/.config/gh/**)"
 
 workflow:
   plan_mode: light             # full (grill-me) | light (ask only when unclear) | none (ticket is the plan)

@@ -349,8 +349,20 @@ of the process that ran `claude --bg`. Consequences:
 - `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. Fix: `.tq-run` in the session folder.
 - **Removing tokens from the environment has no effect**: agents see the background service's environment.
   `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
-  GitHub. Not solved yet: options are running the background service without tokens, a sandbox, or keeping `gh`
-  and other credentialed tools off the allowlist (the denylist alone is not enough).
+  GitHub.
+- **Decided model:** tq cannot build a sandbox: wrapping the launcher in bwrap or a container isolates nothing,
+  because the session runs in the background service. So:
+  - The default allowlist is minimal (read-only git, `git add`/`commit`, `tq`). In `auto` mode, unlisted commands
+    still go to the classifier, so this costs classifier calls, not function. tq runs the repo checks itself.
+  - `config.load()` validates `agents.allowed_tools` and refuses entries that run repository code or change git
+    config (`uv`, `npm`, `make`, `git rebase`, `git config`, `git -c`, `git -C *`, ...). `tq serve` and every CLI
+    command stop with the list of bad entries.
+  - `agents.sandbox: true` (default `false`) turns the check off. The operator sets it only after isolating tq
+    and the background service (container or separate user without `~/.config/tq`, `~/.ssh`, `gh` login).
+    tq does not verify it.
+- **Permission rules match from the start of the command** (prefix with `*` glob). A bare `--git-dir*` matches
+  nothing. Every deny rule needs the full `Bash(git ...)` form plus a `Bash(git -C * ...)` twin, and
+  `Bash(git -C *)` on the allowlist allows every git subcommand.
 
 ### Resume and liveness
 - `claude --resume <short id>` does not resume: it opens the session picker ("No sessions match").
