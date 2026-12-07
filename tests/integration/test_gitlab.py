@@ -39,6 +39,7 @@ def test_fetch(gl):
         {"id": 1, "body": "hi", "system": False, "author": {"username": "bo"}},
         {"id": 2, "body": "changed label", "system": True, "author": {"username": "bo"}}])
     t = g.fetch("group/api#4")
+    assert t.editors == []
     assert r.calls[0].request.headers["PRIVATE-TOKEN"] == "secret"
     assert (t.title, t.priority, t.assignee, t.closed, t.blocked_by) == ("Issue 4", "P0", "sam", False, ["group/web#9"])
     assert t.comments == [{"id": "1", "author": "bo", "body": "hi"}] and t.author == "cy"
@@ -179,3 +180,16 @@ def test_close_mr(gl):
     r = m.put(f"/projects/{P}/merge_requests/3").respond(json={})
     g.close_pr("group/api", 3)
     assert (r.calls[0].request.method, json.loads(r.calls[0].request.content)) == ("PUT", {"state_event": "close"})
+
+def test_fetch_editors_from_system_notes(gl):
+    g, m = gl
+    m.get(f"/projects/{P}/issues/4").respond(json=issue(4))
+    m.get(f"/projects/{P}/issues/4/links").respond(json=[])
+    sysnote = lambda i, body, who, at: {"id": i, "body": body, "system": True, "author": {"username": who}, "created_at": at}
+    m.get(f"/projects/{P}/issues/4/notes").respond(json=[
+        sysnote(1, "changed title from **a** to **b**", "old", "2026-01-01T00:00:00Z"),
+        sysnote(2, "changed title from **b** to **c**", "eve", "2026-01-02T00:00:00Z"),
+        sysnote(3, "changed the description", "mallory", "2026-01-03T00:00:00Z"),
+        {"id": 4, "body": "hi", "system": False, "author": {"username": "bo"}, "created_at": "2026-01-04T00:00:00Z"}])
+    t = g.fetch("group/api#4")
+    assert set(t.editors) == {"eve", "mallory"} and len(t.comments) == 1

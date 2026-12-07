@@ -222,6 +222,63 @@ def test_user_add_of_untrusted_ticket_stays_new(setup, monkeypatch):
     assert store.get_task(db, tid)["state"] == "new"
 
 
+class Editor(Files):
+    """Files tracker whose title/body was last edited by someone else."""
+    def fetch(self, ref):
+        t = super().fetch(ref)
+        t.editors = ["mallory"]
+        return t
+
+
+def test_untrusted_edit_is_shown_not_used(setup, monkeypatch):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Planned", state="planned", plan_md="old plan")
+    edit(tickets / "planned.md", "Original body", "Evil body")
+    monkeypatch.setitem(platforms.REGISTRY, "files", Editor)
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert (task["state"], task["body"]) == ("planned", "Original body")
+    assert task["attention"].startswith("ticket edited by untrusted mallory")
+    [note] = actions.details(db, tid)["notes"]
+    assert note["untrusted"] == 1 and "Evil body" in note["text"]
+    assert "Evil body" not in common.notes(db, tid)
+    store.update_task(db, tid, attention=None)
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None   # not flagged again
+
+
+def test_untrusted_edit_does_not_resume_planning(setup, fake_claude, monkeypatch):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Planning", state="planning")
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'plan', 'p1aaaaaa', 'x')", (tid,))
+    fake_claude.add("p1aaaaaa")
+    edit(tickets / "planning.md", "Original body", "Evil body")
+    monkeypatch.setitem(platforms.REGISTRY, "files", Editor)
+    sync.tick(db, cfg)
+    assert not any("--resume" in c["argv"] for c in fake_claude.calls())
+
+
+def test_trusted_editor_replans(setup, monkeypatch):
+    db, cfg, tracker, tickets = setup
+    cfg["instances"]["files"]["trusted_authors"] = ["mallory"]
+    tid, ref = imported(db, tracker, "Planned", state="planned", plan_md="old plan")
+    edit(tickets / "planned.md", "Original body", "New body")
+    monkeypatch.setitem(platforms.REGISTRY, "files", Editor)
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert (task["state"], task["body"]) == ("new", "New body")
+
+
+def test_import_with_untrusted_editor_is_proposed(setup, monkeypatch):
+    db, cfg, tracker, _ = setup
+    tracker.create("Edited by a stranger", "b")
+    monkeypatch.setitem(platforms.REGISTRY, "files", Editor)
+    sync.tick(db, cfg)
+    [t] = store.list_tasks(db)
+    assert t["state"] == "proposed"
+    assert "edited by untrusted mallory" in actions.details(db, t["id"])["notes"][0]["text"]
+
+
 def test_priority_change(setup):
     db, cfg, tracker, tickets = setup
     tid, ref = imported(db, tracker, "Prio")

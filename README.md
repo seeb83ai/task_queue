@@ -100,7 +100,7 @@ separate user or in a container without your keys and set `agents.sandbox: true`
 
 **Untrusted input.** Only text from trusted authors reaches agents as instructions: your token's user plus the
 instance's `trusted_authors`. A PR comment from someone else does not start a fix run, a ticket comment from
-someone else is a note that agents do not see, and an auto-imported ticket from someone else waits as `proposed`.
+someone else is a note that agents do not see, an edit to a ticket's title or body by someone else is shown to you, not used, and an auto-imported ticket from someone else waits as `proposed`.
 Ticket bodies, review comments and CI logs go into prompts inside a marked `<untrusted-input>` block.
 
 **The dashboard has no login.** It binds to loopback only and refuses to start on another host (use an SSH tunnel).

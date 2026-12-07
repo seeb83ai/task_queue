@@ -73,6 +73,7 @@ All steps are loops in one daemon `tq serve`. Concurrency limits: `limits.plan`,
 | Ticket closed, deleted or assigned to someone else | `cancelled`, stop running agents. Open PRs stay open and are no longer watched or merged. PRs that tq opens after the cancel are closed. |
 | Description changed before approval | Restart planning. A running session gets the diff by resume. |
 | Description changed after approval | `needs_user` (ignore / replan) |
+| Title/description edited by an untrusted user | text not used, untrusted note, `needs_user` (retry = ignore) |
 | New comment | Store as a note |
 | New `blocked_by` | Take it over. An unknown ticket goes to `proposed`. If implementation already started, only the merge waits. |
 | Priority changed | Take it over |

@@ -34,10 +34,12 @@ def test_fetch_issue(gh):
                                                                   assignee={"login": "sam"}, assignees=[{"login": "sam"}]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[issue(43)])
     m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.post("/graphql").respond(json={"data": {"repository": {"issue": {"editor": None, "timelineItems": {"nodes": []}}}}})
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(
         json=[{**issue(7), "repository_url": f"{API}/repos/acme/web"}])
     m.get("/repos/acme/api/issues/42/comments").respond(json=[{"id": 3, "user": {"login": "bo"}, "body": "hi"}])
     t = g.fetch("acme/api#42")
+    assert t.editors == []
     assert route.calls[0].request.headers["Authorization"] == "Bearer secret"
     assert (t.ref, t.title, t.priority, t.assignee, t.closed) == ("acme/api#42", "Issue 42", "P1", "sam", False)
     assert t.children == ["acme/api#43"] and t.blocked_by == ["acme/web#7"] and t.parent is None
@@ -282,6 +284,7 @@ def test_me_equals_fetch_assignee_for_same_user(gh):
     m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignee={"login": "Sam-Dev"}, assignees=[{"login": "Sam-Dev"}]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
     m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.post("/graphql").respond(json={"data": {"repository": {"issue": {"editor": None, "timelineItems": {"nodes": []}}}}})
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(json=[])
     m.get("/repos/acme/api/issues/42/comments").respond(json=[])
     assert g.me() == g.fetch("acme/api#42").assignee == "Sam-Dev"
@@ -293,6 +296,7 @@ def _fetch_multi(gh, logins):
     m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignees=[{"login": x} for x in logins]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
     m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.post("/graphql").respond(json={"data": {"repository": {"issue": {"editor": None, "timelineItems": {"nodes": []}}}}})
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(json=[])
     m.get("/repos/acme/api/issues/42/comments").respond(json=[])
     return g.fetch("acme/api#42").assignee
@@ -311,3 +315,13 @@ def test_close_pr(gh):
     r = m.patch("/repos/acme/api/pulls/9").respond(json={})
     g.close_pr("acme/api", 9)
     assert (r.calls[0].request.method, json.loads(r.calls[0].request.content)) == ("PATCH", {"state": "closed"})
+
+def test_fetch_editors(gh):
+    g, m = gh
+    m.get("/repos/acme/api/issues/42").respond(json=issue(42))
+    for path in ("sub_issues", "dependencies/blocked_by", "comments"):
+        m.get(f"/repos/acme/api/issues/42/{path}").respond(json=[])
+    m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.post("/graphql").respond(json={"data": {"repository": {"issue": {
+        "editor": {"login": "eve"}, "timelineItems": {"nodes": [{"actor": {"login": "mallory"}}]}}}}})
+    assert g.fetch("acme/api#42").editors == ["eve", "mallory"]
