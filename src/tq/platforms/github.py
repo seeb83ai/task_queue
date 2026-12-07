@@ -149,7 +149,7 @@ class GitHub:
             changes_requested="CHANGES_REQUESTED" in latest.values(),
             open_threads=sum(not t["isResolved"] for t in nodes),
             behind=pr.get("mergeable_state") == "behind", conflict=pr.get("mergeable_state") == "dirty",
-            new_comments=sorted((c for c in comments if not since or c.created_at > since), key=lambda c: c.created_at))
+            new_comments=sorted((c for c in comments if not since or c.created_at >= since), key=lambda c: c.created_at))
 
     @staticmethod
     def _comment(kind, c):

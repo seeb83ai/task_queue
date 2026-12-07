@@ -107,3 +107,35 @@ def test_reply_is_queued_and_posted_by_service(setup, fake_claude, monkeypatch):
     assert db.execute("SELECT comment_id FROM posted_comments").fetchall()[0][0] == "i:reply-1-1"
     watch.runs_tick(db, cfg)                               # posted once only
     assert len(fake.prs()[0]["replies"]) == 1
+
+
+def test_failed_start_keeps_comments(setup, fake_claude, monkeypatch):
+    db, cfg, tid, pr, fake = setup
+    fake.set_pr(1, comments=[comment("r:5", "Please rename foo")])
+    monkeypatch.setenv("FAKE_CLAUDE_FAIL", "boom")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["last_seen_comment"] is None
+    assert db.execute("SELECT result FROM runs WHERE role='fix_review'").fetchone()[0] == "failed"
+    monkeypatch.delenv("FAKE_CLAUDE_FAIL")
+    store.update_task(db, tid, attention=None)      # fail_start flags the task; the user clears it
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert run["role"] == "fix_review"
+    assert "r:5" in bg_calls(fake_claude)[-1]["argv"][-1]
+    assert store.list_table(db, "prs")[0]["last_seen_comment"] == "2026-01-01T00:00:01Z"
+
+
+def test_same_second_comment_is_not_lost(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    one = comment("r:1", "first")
+    fake.set_pr(1, comments=[one])
+    fake_claude.behave("tq done")
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    fake.set_pr(1, comments=[one, comment("r:2", "second")])    # same second as the cursor
+    watch.tick(db, cfg)         # finishes round 1
+    watch.tick(db, cfg)         # starts round 2
+    fake_claude.wait_idle()
+    second = bg_calls(fake_claude)[1]["argv"][-1]
+    assert "r:2" in second and "r:1" not in second

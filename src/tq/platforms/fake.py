@@ -36,7 +36,7 @@ class Fake(Files):
 
     def status(self, project, number, since):
         p = self._pr(number)
-        comments = [Comment(**c) for c in p.get("comments", []) if not since or c["created_at"] > since]
+        comments = [Comment(**c) for c in p.get("comments", []) if not since or c["created_at"] >= since]
         return PRStatus(state=p.get("state", "open"), draft=p["draft"], ci=p.get("ci", "none"),
                         approvals=p.get("approvals", 0), changes_requested=p.get("changes_requested", False),
                         open_threads=p.get("open_threads", 0), behind=p.get("behind", False),

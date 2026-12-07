@@ -113,7 +113,7 @@ def test_status_details(gl):
                                 "author": {"username": "alice"}}]}])
     s = g.status("group/api", 3, "2026-01-01T00:00:00Z")
     assert (s.state, s.approvals, s.open_threads, s.behind, s.conflict) == ("merged", 2, 1, True, True)
-    assert [(c.id, c.is_bot, c.path, c.line) for c in s.new_comments] == [("d:d2:2", False, "a.py", 4), ("d:d3:3", True, None, None)]
+    assert [(c.id, c.is_bot, c.path, c.line) for c in s.new_comments] == [("d:d1:1", False, None, None), ("d:d2:2", False, "a.py", 4), ("d:d3:3", True, None, None)]
 
 
 def test_ci_log_reply_merge(gl):

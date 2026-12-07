@@ -123,7 +123,7 @@ class GitLab:
                             body=n["body"], created_at=n["created_at"],
                             path=(n.get("position") or {}).get("new_path"), line=(n.get("position") or {}).get("new_line"))
                     for d in discussions for n in d["notes"]
-                    if not n.get("system") and (not since or n["created_at"] > since)]
+                    if not n.get("system") and (not since or n["created_at"] >= since)]
         return PRStatus(
             state=mr["state"].replace("opened", "open"), draft=mr["draft"], ci=ci,
             approvals=len(self._get(self._mr(project, iid) + "/approvals").get("approved_by", [])),
