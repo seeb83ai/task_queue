@@ -1,4 +1,5 @@
 """Sync: import tickets from tracker filters and apply external ticket changes (CONCEPT §5.0)."""
+import contextlib
 import logging
 
 from tq import actions, platforms, store
@@ -14,7 +15,8 @@ APPROVED = ("approved", *CLAIMED)
 
 
 def cancel(db, task, reason):
-    actions.cancel(db, task["id"], reason)
+    with contextlib.suppress(store.InvalidTransition):   # lost race: already finished
+        actions.cancel(db, task["id"], reason)
 
 
 def merged_now(db, cfg, task):

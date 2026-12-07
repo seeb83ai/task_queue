@@ -74,9 +74,13 @@ def plan_without_agent(db, cfg):
         if task["repo"] not in config.repos(cfg):
             store.update_task(db, task["id"], attention="plan mode none needs a configured repo (tq add --repo)")
             continue
-        store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
+        try:
+            with store.tx(db):
+                store.transition(db, task["id"], "planned")
+                store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
                                                   f"## Spec\n{untrusted(task['body'])}\n## PR main\n{untrusted(task['body'])}\n")
-        store.transition(db, task["id"], "planned")
+        except store.InvalidTransition:
+            continue   # cancelled meanwhile
 
 
 def auto_approve(db, cfg):

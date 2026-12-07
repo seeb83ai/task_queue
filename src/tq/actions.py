@@ -128,9 +128,13 @@ def submit_plan(db, cfg, text):
         plan.parse(text, set(config.repos(cfg)))
     except plan.PlanError as e:
         raise Invalid("plan is invalid:\n" + "\n".join(f"- {p}" for p in e.problems)) from e
-    store.update_task(db, task["id"], plan_md=text, attention=None)
-    store.transition(db, task["id"], "planned")
-    store.update_run(db, run["id"], result="done")
+    try:
+        with store.tx(db):
+            store.transition(db, task["id"], "planned")
+            store.update_task(db, task["id"], plan_md=text, attention=None)
+            store.update_run(db, run["id"], result="done")
+    except store.InvalidTransition as e:
+        raise Invalid(str(e)) from e
 
 
 def done(db):
@@ -287,20 +291,23 @@ def resume(db):
 
 def cancel(db, task_id, reason="cancelled by the user"):
     """Stop running agents and cancel. PRs stay open on the platform (the user decides) and are marked closed in tq."""
-    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result IN ('running','rate_limited')",
-                          (task_id,)).fetchall():
+    with store.tx(db):
+        store.transition(db, task_id, "cancelled")   # guard first: a lost race changes nothing
+        runs = db.execute("SELECT * FROM runs WHERE task_id=? AND result IN ('running','rate_limited')",
+                          (task_id,)).fetchall()
+        for run in runs:
+            store.update_run(db, run["id"], result="stopped")
+        open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
+                                             (task_id,))]
+        db.execute("UPDATE prs SET state='closed' WHERE task_id=? AND state IN ('draft','ready','mergeable')", (task_id,))
+        store.update_task(db, task_id, attention=None,
+                          error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
+        for (sid,) in db.execute("SELECT id FROM tasks WHERE parent_id=? AND source=? AND state='approving'",
+                                 (task_id, f"plan:{task_id}")).fetchall():   # subtasks of an unfinished approval
+            store.transition(db, sid, "cancelled")
+    for run in runs:   # only after we won
         if run["session_id"]:
             agents.stop(run["session_id"])
-        store.update_run(db, run["id"], result="stopped")
-    open_prs = [r[0] for r in db.execute("SELECT url FROM prs WHERE task_id=? AND state IN ('draft','ready','mergeable')",
-                                         (task_id,))]
-    db.execute("UPDATE prs SET state='closed' WHERE task_id=? AND state IN ('draft','ready','mergeable')", (task_id,))
-    store.update_task(db, task_id, attention=None,
-                      error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
-    store.transition(db, task_id, "cancelled")
-    for (sid,) in db.execute("SELECT id FROM tasks WHERE parent_id=? AND source=? AND state='approving'",
-                             (task_id, f"plan:{task_id}")).fetchall():   # subtasks of an unfinished approval
-        store.transition(db, sid, "cancelled")
 
 
 def retry(db, task_id):

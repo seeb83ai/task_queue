@@ -1,5 +1,6 @@
 """SQLite store: schema, migrations and the task state machine. The DB is the queue."""
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -172,7 +173,22 @@ def transition(db, task_id, to):
         allowed = allowed | {"cancelled", "failed"}
     if to not in allowed:
         raise InvalidTransition(f"task {task_id}: {task['state']} -> {to}")
-    db.execute("UPDATE tasks SET state=?, updated_at=? WHERE id=?", (to, now(), task_id))
+    cur = db.execute("UPDATE tasks SET state=?, updated_at=? WHERE id=? AND state=?",
+                     (to, now(), task_id, task["state"]))   # compare-and-set: other processes write too
+    if cur.rowcount == 0:
+        raise InvalidTransition(f"task {task_id}: state changed concurrently")
+
+
+@contextmanager
+def tx(db):
+    """BEGIN IMMEDIATE ... COMMIT, ROLLBACK on any exception."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    db.execute("COMMIT")
 
 
 def claim(db, task_id, *, from_state, to_state, role, pr_id=None):
