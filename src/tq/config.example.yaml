@@ -15,6 +15,10 @@ limits:
   implement: 5
   review: 3                    # step 4 fix agents (CI, review comments, rebase conflicts)
   stop_new_sessions_at_pct: 90 # subscription session or weekly usage, whichever is higher
+  on_unknown_usage: stop        # stop: no new sessions when /usage cannot be read; API-key billing needs allow
+  max_runs_per_day: 40          # runs started in the last 24 h, all roles
+  max_runs_per_task: 15         # runs of one task; at the cap the task needs you, `tq retry` allows more
+  max_open_tasks: 20            # tasks from planning to mergeable; more `new` tasks wait unplanned
 
 # Model + effort per agent role. The planner may override `model` per PR in the plan frontmatter.
 models:

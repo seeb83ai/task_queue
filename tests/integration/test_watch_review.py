@@ -139,3 +139,18 @@ def test_same_second_comment_is_not_lost(setup, fake_claude):
     fake_claude.wait_idle()
     second = bg_calls(fake_claude)[1]["argv"][-1]
     assert "r:2" in second and "r:1" not in second
+
+
+def test_comment_at_task_cap_waits_for_retry(setup, fake_claude):
+    db, cfg, tid, pr, fake = setup
+    cfg["limits"]["max_runs_per_task"] = 1
+    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'implement', ?, 'stopped')", (tid, store.now()))
+    store.update_task(db, tid, attention="older reason")
+    fake.set_pr(1, comments=[comment("r:5", "Please rename foo")])
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert bg_calls(fake_claude) == [] and store.list_table(db, "prs")[0]["last_seen_comment"] is None
+    assert store.get_task(db, tid)["attention"] == "older reason"       # the cap does not hide another reason
+    actions.retry(db, tid)
+    watch.tick(db, cfg)
+    assert store.running_runs(db)[0]["role"] == "fix_review"

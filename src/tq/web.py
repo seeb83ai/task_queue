@@ -11,6 +11,7 @@ from importlib.resources import files
 from urllib.parse import urlsplit
 
 from tq import actions, store, usage
+from tq.steps import common
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8")}
@@ -29,7 +30,8 @@ def state(db, cfg=None):
             "runs": running, "paused": bool(store.get_meta(db, "paused")),
             "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
                        for step, roles in STEP_ROLES.items()},
-            "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct}}
+            "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct},
+            "throttled": common.start_blocker(db, cfg or {}, usage_age=usage.MAX_AGE_S)}
 
 
 def loopback(name):

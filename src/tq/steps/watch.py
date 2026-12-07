@@ -5,7 +5,7 @@ from datetime import datetime
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, fail_start, guarded, may_start, notes, render, watch
+from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, watch
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -27,6 +27,8 @@ def section(task, key):
 
 def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     """One fix agent per PR. Resumes the implement session when no other run of the task uses it."""
+    if not may_start(db, cfg) or over_task_cap(db, cfg, pr["task_id"]):
+        return
     task = store.get_task(db, pr["task_id"])
     run_id = store.start_pr_run(db, task["id"], pr["id"], role)
     if run_id is None:
@@ -103,14 +105,14 @@ def poll(db, cfg, pr):
     if st.ci == "red":
         if pr["fix_rounds"] >= max_rounds:
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, CI still red")
-        elif free_review_slots(db, cfg) > 0:
+        elif free_review_slots(db, cfg, pr["task_id"]) > 0:
             start_fix(db, cfg, pr, "fix_ci", {"log": vcs.ci_log(project, pr["number"])})
         return
     seen = {r[0] for r in db.execute("""SELECT j.value FROM runs, json_each(runs.comment_ids) j
                                          WHERE runs.pr_id=? AND runs.session_id IS NOT NULL""", (pr["id"],))}
     fresh = [c for c in st.new_comments if c.id not in seen]   # the cursor is inclusive: dedupe by id
     comments = [c for c in fresh if wanted(db, repo["instance"], inst, c)]
-    if comments and free_review_slots(db, cfg) <= 0:
+    if comments and free_review_slots(db, cfg, pr["task_id"]) <= 0:
         return                                          # keep the cursor: handled when a slot is free
     if comments and pr["fix_rounds"] < max_rounds:
         if not start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
@@ -153,7 +155,7 @@ def rebase(db, cfg, pr, repo, max_rounds):
         store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=True))
     elif pr["fix_rounds"] >= max_rounds:
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, rebase conflict")
-    elif free_review_slots(db, cfg) > 0:
+    elif free_review_slots(db, cfg, pr["task_id"]) > 0:
         start_fix(db, cfg, pr, "fix_rebase", {"conflicts": "\n".join(f"- {f}" for f in conflicts),
                                               "onto": f"origin/{repo.get('default_branch', 'main')}"})
 
@@ -179,8 +181,8 @@ def post_replies(db, cfg):
         guarded(db, cfg, "reply", r["id"], r["task_id"], post_reply, db, cfg, r)
 
 
-def free_review_slots(db, cfg):
-    if not may_start(db, cfg):
+def free_review_slots(db, cfg, task_id):
+    if not may_start(db, cfg) or over_task_cap(db, cfg, task_id):
         return 0
     running = sum(len(store.running_runs(db, r)) for r in FIX_ROLES)
     return cfg.get("limits", {}).get("review", 3) - running

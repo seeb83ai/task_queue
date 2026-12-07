@@ -1,6 +1,6 @@
 import json
 
-from tq import store
+from tq import store, usage
 from tq.steps import plan as plan_step
 
 from conftest import git as sh
@@ -197,3 +197,24 @@ def test_unexpected_error_after_claim_fails_run_and_resets_task(env, cfg, repo, 
     t = store.get_task(db, tid)
     assert store.running_runs(db) == [] and t["state"] == "new" and "OSError" in t["attention"]
     assert store.list_table(db, "runs")[0]["result"] == "failed"
+
+
+def bg_calls(fake_claude):
+    return [c for c in fake_claude.calls() if "--bg" in c["argv"]]
+
+
+def test_unknown_usage_starts_no_plan(env, cfg, fake_claude, monkeypatch):
+    monkeypatch.setattr(usage, "_read", lambda: "")
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    plan_step.tick(db, cfg)
+    assert bg_calls(fake_claude) == [] and store.get_task(db, tid)["state"] == "new"
+
+
+def test_wip_limit_blocks_planning(env, cfg, fake_claude):
+    cfg["limits"]["max_open_tasks"] = 1
+    db = store.connect(env / "tq.db")
+    store.add_task(db, title="busy", source="user", state="approved")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    plan_step.tick(db, cfg)
+    assert bg_calls(fake_claude) == [] and store.get_task(db, tid)["state"] == "new"

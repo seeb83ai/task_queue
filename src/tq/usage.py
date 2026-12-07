@@ -1,5 +1,5 @@
 """Subscription usage from `claude -p /usage`: a local command, it costs no tokens.
-No subscription or an unreadable answer means no throttling."""
+None means unknown (no subscription, API billing, an unreadable answer). The caller decides; tq fails closed."""
 import json
 import re
 import subprocess
@@ -28,11 +28,12 @@ def _read():
     return json.loads(p.stdout).get("result") or ""
 
 
-def usage():
+def usage(max_age=MAX_AGE_S):
+    """Usage, or None when unknown. Asks claude again when the cached value is older than max_age seconds."""
     global _cache
-    if _cache is None or time.time() - _cache[0] > MAX_AGE_S:
+    if _cache is None or time.time() - _cache[0] > max_age:
         try:
             _cache = (time.time(), parse(_read()))
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except Exception:  # noqa: BLE001 – any failure or format change means unknown
             _cache = (time.time(), None)
     return _cache[1]

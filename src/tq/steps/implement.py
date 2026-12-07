@@ -4,7 +4,7 @@ import subprocess
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, emit, fail_start, may_start, notes, render, watch
+from tq.steps.common import db_file, emit, fail_start, may_start, over_task_cap, notes, render, watch
 
 TAIL = 200
 
@@ -133,14 +133,14 @@ def tick(db, cfg):
                              AND (t.attention IS NULL OR t.attention NOT LIKE ?)""", (PR_FAILED + "%",)).fetchall():
         finish(db, cfg, dict(run))
 
-    free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement")) if may_start(db, cfg) else 0
+    free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement"))
     rows = db.execute("""SELECT t.id FROM tasks t WHERE t.state='approved' AND t.kind='task' AND t.attention IS NULL
                          AND t.paused=0 AND EXISTS (SELECT 1 FROM prs p WHERE p.task_id=t.id)
                          ORDER BY t.priority, t.created_at, t.id""").fetchall()
     for (task_id,) in rows:
-        if free <= 0:
+        if free <= 0 or not may_start(db, cfg):
             break
-        if blocked(db, task_id):
+        if blocked(db, task_id) or over_task_cap(db, cfg, task_id):
             continue
         run_id = store.claim(db, task_id, from_state="approved", to_state="implementing", role="implement")
         if run_id is None:

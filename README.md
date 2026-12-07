@@ -10,7 +10,7 @@ review comments, rebases and the merge.
 - **Trackers:** GitHub Issues, GitLab Issues (cloud and self-hosted), Jira (cloud and Data Center), or plain Markdown files.
 - **Code hosts:** GitHub and GitLab. Many repos, one PR per repo and task.
 - **Agents:** background sessions of Claude Code (`claude --bg`). You see them in `claude agents` and can answer their questions there.
-- **Subscription aware:** no new sessions above 90 % of the session or weekly limit (from `claude /usage`).
+- **Subscription aware:** no new sessions above 90 % of the session or weekly limit (from `claude /usage`), or when the usage is unknown. Caps on runs per day, runs per task and open tasks.
 - **Dashboard:** board, agents and PRs on `http://127.0.0.1:7878`.
 
 How it works: `CONCEPT.md` (behaviour) and `SPEC.md` (contracts, including the measured Claude Code CLI behaviour).
