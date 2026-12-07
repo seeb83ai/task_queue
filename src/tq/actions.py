@@ -29,8 +29,8 @@ def add(db, text, *, priority=None, proposed=False, source=None, repo=None, cfg=
     if repo and repo not in config.repos(cfg or {}):
         raise Invalid(f"unknown repo {repo}")
     text = text.strip()
-    if priority is not None and priority not in PRIORITIES:
-        raise Invalid("priority must be P0..P3")
+    if not text:
+        raise Invalid("input is empty")
     if source is None:
         run = run_here(db)
         source = f"agent:{run['id']}" if run else "user"
