@@ -219,7 +219,7 @@ def test_repo_add_eof_means_no(env, cfg, repo, fake_claude, monkeypatch):
 GATE = "is a user command"
 USER_CMDS = [["accept", "1"], ["reject", "1"], ["approve", "1"], ["retry", "1"], ["cancel", "1"],
              ["replan", "1"], ["priority", "1", "P0"], ["pause"], ["pause", "1"], ["resume"], ["resume", "1"],
-             ["init"], ["install-service"]]
+             ["init"], ["install-service"], ["dashboard"]]
 
 
 def agent_setup(env, monkeypatch):
@@ -420,3 +420,10 @@ def test_serve_refuses_non_loopback_host(env, capsys, monkeypatch):
     (env / "config.yaml").write_text("service: {dashboard: {host: 0.0.0.0, port: 0}}\n")
     assert cli.main(["serve"]) == cli.EXIT_INVALID
     assert "SSH tunnel" in capsys.readouterr().err
+
+
+def test_dashboard_prints_login_link(env, capsys):
+    from tq import store, web
+    assert cli.main(["dashboard"]) == 0
+    key = web.token(store.connect(env / "tq.db"))
+    assert capsys.readouterr().out.strip() == f"http://127.0.0.1:7878/?key={key}"

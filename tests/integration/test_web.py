@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import re
 import socket
 import urllib.error
@@ -19,8 +20,16 @@ def server(env, cfg):
     srv.shutdown()
 
 
+def cookie(url):
+    """The login cookie header for the server at `url` (token read from the DB, as `tq dashboard` does)."""
+    db = store.connect(os.environ["TQ_DB"])
+    return f"tq_{url.rsplit(':', 1)[1].split('/')[0]}={web.token(db)}"
+
+
 def get(url):
-    with urllib.request.urlopen(url) as r:
+    base = url.split("/", 3)[:3]
+    req = urllib.request.Request(url, headers={"Cookie": cookie("/".join(base))})
+    with urllib.request.urlopen(req) as r:
         return r.status, r.headers.get("Content-Type"), r.read()
 
 
@@ -48,6 +57,32 @@ def token(url):
     return re.search(rb'name="tq-token" content="([^"]+)"', get(url + "/")[2])[1].decode()
 
 
+def test_no_cookie_is_forbidden(server):
+    for path in ("/", "/dashboard.js", "/api/state"):
+        for headers in ({"Cookie": ""}, {"Cookie": f"tq_{port(server)}=wrong"}, {"Cookie": "\x00junk;;="}):
+            assert raw(server, "GET", path, {"Host": f"127.0.0.1:{port(server)}", **headers})[0] == 403
+
+
+def test_login_link(server):
+    host = {"Host": f"127.0.0.1:{port(server)}"}
+    assert raw(server, "GET", "/?key=wrong", host)[0] == 403
+    assert raw(server, "GET", "/?key=", host)[0] == 403
+    conn = http.client.HTTPConnection(server.removeprefix("http://"))
+    conn.request("GET", "/?key=" + cookie(server).split("=")[1])
+    r = conn.getresponse()
+    cookie_hdr = r.getheader("Set-Cookie")
+    assert r.status == 303 and r.getheader("Location") == "/"
+    assert cookie_hdr.startswith(f"tq_{port(server)}=") and "HttpOnly" in cookie_hdr and "SameSite=Strict" in cookie_hdr
+
+
+def test_post_without_cookie_is_forbidden_and_changes_nothing(server):
+    tok = token(server)
+    status, _ = raw(server, "POST", "/api/tasks/1/cancel",
+                    {"Host": f"127.0.0.1:{port(server)}", "Content-Type": "application/json", "X-TQ-Token": tok,
+                     "Cookie": ""}, {})
+    assert status == 403 and json.loads(get(server + "/api/tasks/1")[2])["state"] == "new"
+
+
 def test_token_survives_a_service_restart(env):
     """An open dashboard page must keep working when the service restarts (it holds the old token)."""
     store.connect(env / "tq.db")
@@ -63,7 +98,8 @@ def test_token_survives_a_service_restart(env):
 
 def post(url, body=None):
     req = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "X-TQ-Token": token(url.split("/api/")[0])})
+                                 headers={"Content-Type": "application/json", "X-TQ-Token": token(url.split("/api/")[0]),
+                                          "Cookie": cookie(url.split("/api/")[0])})
     with urllib.request.urlopen(req) as r:
         return r.status, json.loads(r.read())
 
@@ -107,7 +143,7 @@ def raw(url, method, path, headers, body=None):
     """Request with exact headers (urllib sets Host itself)."""
     conn = http.client.HTTPConnection(url.removeprefix("http://"))
     conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-    for k, v in headers.items():
+    for k, v in ({"Cookie": cookie(url)} | headers).items():   # headers={"Cookie": ""} sends none
         conn.putheader(k, v)
     data = json.dumps(body).encode() if body is not None else b""
     if method == "POST":
@@ -164,7 +200,11 @@ def test_token_stable_per_server_and_unique_per_database(server, env):
     assert token(server) == token(server)
     other = web.start(env / "other.db", host="127.0.0.1", port=0)
     try:
-        assert token(f"http://127.0.0.1:{other.server_port}") != token(server)
+        url = f"http://127.0.0.1:{other.server_port}"
+        key = web.token(store.connect(env / "other.db"))
+        assert key != web.token(store.connect(env / "tq.db"))
+        assert raw(url, "GET", "/", {"Host": f"127.0.0.1:{other.server_port}", "Cookie": f"tq_{other.server_port}={key}"})[0] == 200
+        assert raw(url, "GET", "/", {"Host": f"127.0.0.1:{other.server_port}", "Cookie": f"tq_{other.server_port}={token(server)}"})[0] == 403
     finally:
         other.shutdown()
 
@@ -209,6 +249,7 @@ def rawpost(url, path, data=b"{}", length=None):
     conn.putrequest("POST", path, skip_accept_encoding=True)
     conn.putheader("Content-Type", "application/json")
     conn.putheader("X-TQ-Token", token(url))
+    conn.putheader("Cookie", cookie(url))
     conn.putheader("Content-Length", str(len(data)) if length is None else length)
     conn.endheaders(data)
     r = conn.getresponse()
@@ -292,7 +333,7 @@ def test_blocked_approve_does_not_block_other_requests(files_server, monkeypatch
     t.start()
     try:
         assert entered.wait(10)
-        assert urllib.request.urlopen(url + "/api/state", timeout=5).status == 200
+        assert get(url + "/api/state")[0] == 200
         assert rawpost(url, "/api/pause")[0] == 200
     finally:
         release.set()
@@ -312,7 +353,7 @@ def test_usage_is_single_flight_and_outside_any_web_lock(server, monkeypatch):
         return "Current session: 7% used\nCurrent week (all models): 8% used"
     monkeypatch.setattr(usage, "_read", read)
     out = []
-    ts = [threading.Thread(target=lambda: out.append(json.loads(urllib.request.urlopen(server + "/api/state", timeout=15).read())))
+    ts = [threading.Thread(target=lambda: out.append(json.loads(get(server + "/api/state")[2])))
           for _ in range(2)]
     for t in ts:
         t.start()

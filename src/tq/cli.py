@@ -21,6 +21,7 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create config (if missing) and DB")
     sub.add_parser("serve", help="run the daemon and dashboard")
+    sub.add_parser("dashboard", help="print the dashboard login link")
     sub.add_parser("install-service", help="write a systemd user unit for autostart")
     a = sub.add_parser("add", help="add an idea or ticket")
     a.add_argument("input")
@@ -62,6 +63,11 @@ def parser():
     return p
 
 
+def dashboard_addr(cfg):
+    svc = cfg.get("service", {}).get("dashboard", {})
+    return svc.get("host", "127.0.0.1"), svc.get("port", 7878)
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
@@ -86,6 +92,11 @@ def main(argv=None):
         return EXIT_OK
     if args.cmd == "install-service":
         return install_service()
+    if args.cmd == "dashboard":
+        from tq import web
+        host, port = dashboard_addr(cfg)
+        print(f"http://{f'[{host}]' if ':' in host else host}:{port}/?key={web.token(db)}")
+        return EXIT_OK
     if args.cmd == "serve":
         from tq import daemon, web
         from tq.steps import implement
@@ -98,14 +109,13 @@ def main(argv=None):
         if held is None:
             print(f"tq serve already runs for {db_path} (lock {db_path}.lock)", file=sys.stderr)
             return EXIT_INVALID
-        svc = cfg.get("service", {}).get("dashboard", {})
-        host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
+        host, port = dashboard_addr(cfg)
         try:
             web.start(db_path, host, port, cfg)
         except ValueError as e:
             print(e, file=sys.stderr)
             return EXIT_INVALID
-        print(f"dashboard: http://{host}:{port}")
+        print(f"dashboard: http://{host}:{port} (login link: tq dashboard)")
         daemon.run(db_path, cfg)
         return EXIT_OK
 

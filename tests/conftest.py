@@ -139,3 +139,19 @@ def cfg(env, repo):
     }
     (env / "config.yaml").write_text(yaml.safe_dump(c))
     return c
+
+
+@pytest.fixture(autouse=True)
+def dashboard_login(request, monkeypatch):
+    """e2e only: every dashboard a test starts gets the login cookie in the browser (what `tq dashboard` does by hand)."""
+    if "page" not in request.fixturenames:
+        return
+    from tq import store, web
+    context, start = request.getfixturevalue("context"), web.start
+
+    def start_logged_in(db_path, *a, **kw):
+        srv = start(db_path, *a, **kw)
+        context.add_cookies([{"name": f"tq_{srv.server_port}", "value": web.token(store.connect(db_path)),
+                              "url": f"http://127.0.0.1:{srv.server_port}"}])
+        return srv
+    monkeypatch.setattr(web, "start", start_logged_in)
