@@ -79,13 +79,13 @@ def recover(db, older_than=timedelta(0)):
     cutoff = (datetime.now(UTC) - older_than).isoformat(timespec="seconds")
     for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL AND started_at <= ?",
                           (cutoff,)).fetchall():
-        store.update_run(db, run["id"], result="failed")
         if run["role"] == "triage":   # no task state to reset; the user already has the attention
+            store.update_run(db, run["id"], result="failed")
             continue
         task = store.get_task(db, run["task_id"])
-        if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
-            store.transition(db, task["id"], RESUME_STATE[run["role"]][1])
-        recovery.fail(db, None, task["id"], f"run {run['id']} ({run['role']}) never got a session", "no_session")
+        resume = RESUME_STATE.get(run["role"])
+        back = resume[1] if resume and task["state"] == resume[0] else None
+        common.fail_start(db, run["id"], run["task_id"], f"run {run['id']} ({run['role']}) never got a session", back)
 
 
 def lock(db_path):

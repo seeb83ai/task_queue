@@ -47,7 +47,7 @@ def test_may_start(db, monkeypatch):
 def _runs(db, n, started_at=None):
     tid = store.add_task(db, title="t", source="user", state="new")
     for _ in range(n):
-        db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'stopped')",
+        db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'plan', 's1', ?, 'stopped')",
                    (tid, started_at or store.now()))
     return tid
 
@@ -99,8 +99,19 @@ def test_task_run_cap(db):
     assert common.over_task_cap(db, cfg, tid) is False
 
 
+def test_task_run_cap_ignores_failed_starts(db):
+    cfg = {"limits": {"max_runs_per_task": 2}}
+    tid = store.add_task(db, title="t", source="user", state="new")
+    for _ in range(2):
+        db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'failed')", (tid, store.now()))
+    assert common.over_task_cap(db, cfg, tid) is False
+    _runs_for(db, tid)
+    _runs_for(db, tid)
+    assert common.over_task_cap(db, cfg, tid) is True
+
+
 def _runs_for(db, tid):
-    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'stopped')", (tid, store.now()))
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'plan', 's1', ?, 'stopped')", (tid, store.now()))
 
 
 def test_rate_limit_pause_blocks_starts(db):

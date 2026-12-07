@@ -352,7 +352,7 @@ def test_one_tick_does_not_overshoot_daily_cap(env, setup, fake_claude):
 def test_task_cap_blocks_claim_until_retry(env, setup, fake_claude):
     db, cfg, tid, _ = setup
     cfg["limits"]["max_runs_per_task"] = 1
-    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'done')", (tid, store.now()))
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'plan', 's1', ?, 'done')", (tid, store.now()))
     fake_claude.behave("sleep 5")
     implement.tick(db, cfg)
     task = store.get_task(db, tid)

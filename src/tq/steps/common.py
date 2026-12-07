@@ -14,12 +14,16 @@ log = logging.getLogger("tq")
 
 
 def fail_start(db, run_id, task_id, e, back_state=None, cfg=None):
-    """A start after claim failed: fail the run, move the task back, show the error."""
-    log.error("run %s: start failed", run_id, exc_info=e)
+    """A start failed (run never got a session): fail the run, give back its fix round, move the task back,
+    show the error and let recovery retry it."""
+    msg = e if isinstance(e, str) else f"{type(e).__name__}: {e}"
+    log.error("run %s: start failed: %s", run_id, msg, exc_info=e if isinstance(e, Exception) else None)
     store.update_run(db, run_id, result="failed")
+    db.execute("UPDATE prs SET fix_rounds=fix_rounds-1 WHERE fix_rounds>0 AND id=(SELECT pr_id FROM runs WHERE id=?)",
+               (run_id,))
     if back_state:
         store.transition(db, task_id, back_state)
-    recovery.fail(db, cfg, task_id, f"{type(e).__name__}: {e}", "start_failed")
+    recovery.fail(db, cfg, task_id, msg, "start_failed" if not isinstance(e, str) else "no_session")
 
 
 def db_file(db):
@@ -153,7 +157,8 @@ def may_start(db, cfg):
 def over_task_cap(db, cfg, task_id):
     """True (and attention on the task) when the task used its runs since the last `tq retry`."""
     cap = cfg.get("limits", {}).get("max_runs_per_task", 15)
-    runs = db.execute("SELECT COUNT(*) FROM runs WHERE task_id=? AND id > (SELECT run_floor FROM tasks WHERE id=?)",
+    runs = db.execute("SELECT COUNT(*) FROM runs WHERE task_id=? AND session_id IS NOT NULL"
+                      " AND id > (SELECT run_floor FROM tasks WHERE id=?)",
                       (task_id, task_id)).fetchone()[0]
     if runs < cap:
         return False

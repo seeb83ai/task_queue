@@ -117,6 +117,7 @@ def test_failed_start_keeps_comments(setup, fake_claude, monkeypatch):
     watch.tick(db, cfg)
     assert store.list_table(db, "prs")[0]["last_seen_comment"] is None
     assert db.execute("SELECT result FROM runs WHERE role='fix_review'").fetchone()[0] == "failed"
+    assert store.get_task(db, tid)["attention"] is None     # first failed start retries on its own
     monkeypatch.delenv("FAKE_CLAUDE_FAIL")
     store.update_task(db, tid, retry_at=None)       # fail_start backs the task off; the backoff passes
     fake_claude.behave("sleep 5")
@@ -145,7 +146,7 @@ def test_same_second_comment_is_not_lost(setup, fake_claude):
 def test_comment_at_task_cap_waits_for_retry(setup, fake_claude):
     db, cfg, tid, pr, fake = setup
     cfg["limits"]["max_runs_per_task"] = 1
-    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'implement', ?, 'stopped')", (tid, store.now()))
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 's1', ?, 'stopped')", (tid, store.now()))
     store.update_task(db, tid, attention="older reason")
     fake.set_pr(1, comments=[comment("r:5", "Please rename foo")])
     fake_claude.behave("sleep 5")

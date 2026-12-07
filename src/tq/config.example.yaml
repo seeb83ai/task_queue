@@ -17,7 +17,7 @@ limits:
   stop_new_sessions_at_pct: 90 # subscription session or weekly usage, whichever is higher
   on_unknown_usage: stop        # stop: no new sessions when /usage cannot be read; API-key billing needs allow
   max_runs_per_day: 40          # runs started in the last 24 h, all roles
-  max_runs_per_task: 15         # runs of one task; at the cap the task needs you, `tq retry` allows more
+  max_runs_per_task: 15         # runs of one task that got a session; at the cap the task needs you, `tq retry` allows more
   triage: 1                    # triage agents at once (a task whose automatic retries are used up)
   max_open_tasks: 20            # tasks from planning to mergeable; more `new` tasks wait unplanned
 
