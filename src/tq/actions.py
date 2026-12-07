@@ -357,7 +357,7 @@ def flag_check(cmd):
         return "contains control characters"
     if re.search(r"`|\$\(|<\(|>\(", cmd):
         return "contains command substitution"
-    for seg in re.split(r"&&|\|\||;|\||\n", cmd):
+    for seg in re.split(r"[;&|\n]", cmd):
         try:
             words = shlex.split(seg)
         except ValueError:

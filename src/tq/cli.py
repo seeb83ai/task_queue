@@ -140,7 +140,13 @@ def confirm_checks(cfg, path, yes):
         return None
     if answer.startswith("e"):
         print("one command per line, empty line to finish:")
-        return list(iter(lambda: input("> ").strip(), ""))
+        lines = []
+        try:
+            while line := input("> ").strip():
+                lines.append(line)
+        except EOFError:
+            pass
+        return lines
     return checks if answer.startswith("y") else None
 
 

