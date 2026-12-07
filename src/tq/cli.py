@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from tq import actions, config, store
+from tq import actions, config, platforms, store
 
 EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND = 0, 1, 2
 
@@ -161,10 +161,18 @@ def install_service():
     return EXIT_OK
 
 
+def check_proposal(cfg, text):
+    text = text.strip()
+    if not any(l.strip() for l in text.split("\n")[1:]) and not platforms.resolve(cfg or {}, text):
+        raise actions.Invalid("a proposal needs a description: line 1 title, blank line, then 1-3 sentences (WHY, then WHAT)")
+
+
 def command(db, cfg, args, agent=False):
     if args.cmd == "add":
         # agents only propose, and cannot pick their label (actions.add then sets agent:<run_id>)
         proposed, source = (True, None) if agent else (args.proposed, args.source)
+        if agent:
+            check_proposal(cfg, args.input)
         print(actions.add(db, args.input, priority=args.priority, proposed=proposed, source=source,
                           repo=args.repo, cfg=cfg, plan_mode=args.plan))
     elif args.cmd == "repo" and args.repo_cmd == "add":

@@ -22,6 +22,9 @@ $checks
 - Work only in the worktrees above. Commit your work in each worktree. Never push: the service pushes and opens the PRs.
 - Run the checks yourself before you finish.
 - Write decisions and learnings that are not in the plan with `tq note "<text>"`.
-- Ideas outside the scope: `tq add "<idea>" --proposed`.
+- Ideas outside the scope: `tq add --proposed` with this text: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader: first WHY, then WHAT. Technical detail can follow. Example:
+tq add "Retry failed PR replies one by one
+
+One failing reply blocks all later replies on every tick, so review answers never arrive. Catch the error per reply and mark only that reply as failed." --proposed
 - If the plan leaves a question you cannot answer from code or notes, ask the user and wait.
 - When everything is committed and the checks pass, run `tq done`.

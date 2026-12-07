@@ -41,4 +41,7 @@ Same structure as a PR section, for the subtask.
 ```
 
 Each PR section must let an implementer finish without asking questions.
-Do not change code. Ideas outside the scope: `tq add "<idea>" --proposed`.
+Do not change code. Ideas outside the scope: `tq add --proposed` with this text: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader: first WHY, then WHAT. Technical detail can follow. Example:
+tq add "Retry failed PR replies one by one
+
+One failing reply blocks all later replies on every tick, so review answers never arrive. Catch the error per reply and mark only that reply as failed." --proposed
