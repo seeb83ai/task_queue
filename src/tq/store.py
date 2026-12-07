@@ -118,6 +118,7 @@ MIGRATIONS = [
     "ALTER TABLE prs ADD COLUMN ci_rerun_at TEXT;",
     "ALTER TABLE deps ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE runs ADD COLUMN misses INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE tasks ADD COLUMN tracker_priority TEXT; UPDATE tasks SET tracker_priority=priority WHERE ext_ref IS NOT NULL;",
 ]
 
 

@@ -73,7 +73,7 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None, priority=
         if repo is None:
             attention = f"no repo for {ref.split('-')[0]}: add it to project_repos of instance {instance}"
     tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
-                         priority=t.priority or priority, instance=instance, ext_ref=ref, content_hash=t.content_hash,
+                         priority=t.priority or priority, tracker_priority=t.priority, instance=instance, ext_ref=ref, content_hash=t.content_hash,
                          refreshed_state=state,
                          kind="epic" if t.is_epic else "task")
     if gated:

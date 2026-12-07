@@ -297,6 +297,24 @@ def test_priority_change(setup):
     assert store.get_task(db, tid)["priority"] == "P0"
 
 
+def test_manual_priority_survives_sync(setup):
+    db, cfg, tracker, tickets = setup
+    ref = tracker.create("Prio", "b")
+    path = tickets / "prio.md"
+    edit(path, "status: new", "status: new\npriority: P1")
+    t = tracker.fetch(ref)
+    tid = store.add_task(db, title=t.title, body=t.body, source="user", state="new", instance="files", ext_ref=ref,
+                         content_hash=t.content_hash, priority="P1", tracker_priority="P1")
+    actions.act(db, cfg, tid, "priority", priority="P0")
+    db.execute("UPDATE tasks SET refreshed_state=NULL")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["priority"] == "P0"
+    edit(path, "priority: P1", "priority: P3")
+    db.execute("UPDATE tasks SET refreshed_state=NULL")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["priority"] == "P3"
+
+
 def test_pr_closed_by_hand_needs_user(env, cfg):
     from tq.platforms.fake import Fake
     cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake")}

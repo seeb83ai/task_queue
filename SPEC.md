@@ -56,6 +56,7 @@ CREATE TABLE tasks (
   state TEXT NOT NULL,
   attention TEXT,                       -- NULL or needs_user reason
   reassigned_to TEXT,                   -- foreign assignee seen at the last sync (reassign needs two syncs)
+  tracker_priority TEXT,                -- tracker priority seen at the last sync; a change overrides priority
   paused INTEGER NOT NULL DEFAULT 0,
   plan_mode TEXT NOT NULL DEFAULT 'light' CHECK (plan_mode IN ('full','light','none')),
   plan_md TEXT,

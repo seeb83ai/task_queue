@@ -89,8 +89,8 @@ def refresh(db, cfg, task):
                 actions.note(db, f"{prefix}by {who} (untrusted, not given to agents): {c['body']}",
                              task_id=task["id"], untrusted=True)
     actions.link(db, cfg, task, t)
-    if t.priority and t.priority != task["priority"]:
-        store.update_task(db, task["id"], priority=t.priority)
+    if t.priority != task["tracker_priority"]:   # only a tracker change overrides a manual priority
+        store.update_task(db, task["id"], tracker_priority=t.priority, **({"priority": t.priority} if t.priority else {}))
     if t.content_hash != task["content_hash"]:
         if (t.title, t.body) != (task["title"], task["body"]):
             changed(db, cfg, task, t, trusted)
