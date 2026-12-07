@@ -92,7 +92,7 @@ def link(db, cfg, task, t):
             except (NotFound, Invalid) as e:
                 note(db, f"blocked by {ref}, which could not be imported: {e}", task_id=task["id"])
                 continue
-        if db.execute("INSERT OR IGNORE INTO deps VALUES (?, ?)", (task["id"], bid)).rowcount \
+        if db.execute("INSERT OR IGNORE INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (task["id"], bid)).rowcount \
                 and store.get_task(db, bid)["state"] != "done":
             try:
                 platforms.get(cfg, task["instance"]).emit(task["ext_ref"], "blocked")
@@ -171,7 +171,7 @@ def details(db, task_id):
     return task | {"notes": rows("SELECT * FROM notes WHERE task_id=? ORDER BY id"),
                    "prs": rows("SELECT * FROM prs WHERE task_id=? ORDER BY id"),
                    "runs": rows("SELECT * FROM runs WHERE task_id=? ORDER BY id"),
-                   "deps": rows("SELECT * FROM deps WHERE task_id=?")}
+                   "deps": rows("SELECT * FROM deps WHERE task_id=? AND dropped=0")}
 
 
 def approve(db, cfg, task_id):
@@ -199,7 +199,7 @@ def approve(db, cfg, task_id):
         deps = create_tickets(db, cfg, store.get_task(db, task_id), p, platforms.project_of(cfg, first_repo))
         db.execute("BEGIN IMMEDIATE")
         try:
-            db.executemany("INSERT OR IGNORE INTO deps VALUES (?, ?)", deps)
+            db.executemany("INSERT OR IGNORE INTO deps (task_id, blocked_by_id) VALUES (?, ?)", deps)
             store.transition(db, task_id, "approved")
             for (sid,) in db.execute("SELECT id FROM tasks WHERE parent_id=? AND source=? AND state='approving'",
                                      (task_id, f"plan:{task_id}")).fetchall():
@@ -230,7 +230,7 @@ def claim_approval(db, task, p, instance):
     for s in p.subtasks:
         for b in s.get("blocked_by") or []:
             if b in ids:
-                db.execute("INSERT INTO deps VALUES (?, ?)", (ids[s["key"]], ids[b]))
+                db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (ids[s["key"]], ids[b]))
 
 
 def create_tickets(db, cfg, task, p, project):
@@ -310,6 +310,20 @@ def cancel(db, task_id, reason="cancelled by the user"):
             agents.stop(run["session_id"])
 
 
+def unblock(db, task_id):
+    """Drop every dependency on a dead blocker. The rows stay (dropped=1): sync re-inserts missing ones."""
+    dead = [r[0] for r in db.execute(f"""SELECT d.blocked_by_id FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
+        WHERE d.task_id=? AND d.dropped=0 AND b.state IN ({",".join("?" * len(store.DEAD))})""",
+                                     (task_id, *store.DEAD))]
+    if not dead:
+        raise Invalid(f"task {task_id} has no cancelled, rejected or failed blocker")
+    db.execute(f"UPDATE deps SET dropped=1 WHERE task_id=? AND blocked_by_id IN ({",".join("?" * len(dead))})",
+               (task_id, *dead))
+    if (store.get_task(db, task_id)["attention"] or "").startswith(store.BLOCKER):
+        store.update_task(db, task_id, attention=None)
+    note(db, f"dependency on task(s) {", ".join(map(str, dead))} dropped by the user", task_id=task_id)
+
+
 def retry(db, task_id):
     """Clear what stops the steps from picking the task up again."""
     keep = store.get_task(db, task_id)["state"] == "approving"   # error marks a failed approval: approve resumes it
@@ -321,7 +335,7 @@ def retry(db, task_id):
 
 
 INBOX = {"accept": "new", "reject": "rejected"}
-ACTIONS = [*INBOX, "approve", "replan", "pause", "resume", "cancel", "retry", "priority"]
+ACTIONS = [*INBOX, "approve", "replan", "pause", "resume", "cancel", "retry", "unblock", "priority"]
 
 
 def act(db, cfg, task_id, action, **params):
@@ -345,6 +359,8 @@ def act(db, cfg, task_id, action, **params):
             cancel(db, task_id)
         elif action == "retry":
             retry(db, task_id)
+        elif action == "unblock":
+            unblock(db, task_id)
         elif action == "priority":
             if params.get("priority") not in ("P0", "P1", "P2", "P3"):
                 raise Invalid("priority must be P0..P3")

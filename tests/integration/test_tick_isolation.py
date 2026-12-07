@@ -206,7 +206,7 @@ def test_failing_dependent_rebase_does_not_stop_others(merges, repo, monkeypatch
     d1, wt1 = make("Dep one", state="ready", task_state="in_review")
     d2, _ = make("Dep two", state="ready", task_state="in_review")
     for d in (d1, d2):
-        db.execute("INSERT INTO deps VALUES (?, ?)", (d, blocker))
+        db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (d, blocker))
     sh("checkout", "-q", "main", cwd=repo)
     (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "merged blocker", cwd=repo)
     sh("push", "-q", "origin", "main", cwd=repo)

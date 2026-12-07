@@ -4,6 +4,7 @@ import logging
 
 from tq import actions, platforms, store
 from tq.steps import plan, watch
+from tq.steps import common
 from tq.steps.common import guarded, untrusted
 
 log = logging.getLogger("tq")
@@ -108,7 +109,7 @@ def tick(db, cfg):
                     actions.import_ticket(db, cfg, name, ref, source=f"import:{name}", state="new")
                 except Exception as e:  # noqa: BLE001 – one broken ticket must not stop the others; no task yet
                     log.warning("import of %s on %s failed: %s", ref, name, e)
-    store.update_epics(db, cfg)
+    common.update_epics(db, cfg)
     open_states = tuple(set(store.STATES) - store.TERMINAL - {"approving"})   # link() would import its new subtickets
     confirmed = []
     # fetch a ticket once per state the task enters, not every tick; a suspected reassignment needs a second look

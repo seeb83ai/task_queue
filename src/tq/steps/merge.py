@@ -6,6 +6,7 @@ import httpx
 
 from tq import config, git, platforms, store
 from tq.steps import watch
+from tq.steps import common
 from tq.steps.common import emit, guarded
 from tq.steps.implement import blocked
 
@@ -73,12 +74,17 @@ def cleanup(db, cfg):
 
 
 def complete_task(db, cfg, task):
-    """True if the task became done."""
+    """True if the task became done or cancelled."""
     prs = [r[0] for r in db.execute("SELECT state FROM prs WHERE task_id=? AND state!='closed'", (task["id"],))]
-    kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (task["id"],))]
-    if not (prs or kids) or (task["state"] == "approved" and prs):
+    all_kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (task["id"],))]
+    kept = [s for s in all_kids if s not in store.DROPPED]
+    if not (prs or all_kids) or (task["state"] == "approved" and prs):
         return False
-    if all(s == "merged" for s in prs) and all(s == "done" for s in kids):
+    if not (prs or kept):
+        store.update_task(db, task["id"], error="all subtasks cancelled")
+        store.transition(db, task["id"], "cancelled")
+        return True
+    if all(s == "merged" for s in prs) and all(s == "done" for s in kept):
         store.transition(db, task["id"], "done")
         emit(db, cfg, dict(task), "done")
         rebase_dependents(db, cfg, task["id"])
@@ -110,5 +116,5 @@ def tick(db, cfg):
     merge_ready(db, cfg)
     cleanup(db, cfg)
     complete(db, cfg)
-    for epic in store.update_epics(db):
-        emit(db, cfg, store.get_task(db, epic), "done")
+    common.update_epics(db, cfg)
+    store.flag_dead_blockers(db)

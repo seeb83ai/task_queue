@@ -23,7 +23,7 @@ The service and the UI use English. It runs on one machine and handles many repo
 ## 3. Data model (SQLite, WAL)
 
 - `tasks(id, parent_id, kind[epic|task], title, body, source, ext_ref, instance, priority[P0..P3], state, attention, plan_mode[full|light|none], plan_md, content_hash, created_at, updated_at)`
-- `deps(task_id, blocked_by_id)`: also across repos and trackers
+- `deps(task_id, blocked_by_id, dropped)`: also across repos and trackers
 - `prs(id, task_id, key, repo, branch, number, url, state, ci, review, depends_on)`
 - `runs(id, task_id, pr_id?, role, session_id, started_at, ended_at, result[running|done|failed|rate_limited|stopped])`
 - `notes(id, task_id, run_id?, text, created_at)`
@@ -52,11 +52,11 @@ stateDiagram-v2
 ```
 
 Orthogonal to `state`:
-- **blocked** (derived): an entry in `blocked_by` is not `done`. The task keeps its state. `implement` does not claim it, and `merge` does not merge it.
+- **blocked** (derived): an entry in `blocked_by` is not `done` and not dropped. A cancelled, rejected or failed blocker never becomes `done`: the dependent gets an attention, and `tq unblock <id>` drops the dependency. The task keeps its state. `implement` does not claim it, and `merge` does not merge it.
 - **attention** (`needs_user` + reason): the task stays in its state. It continues when the user resolves the cause. Causes: invalid plan, retries used up, ticket changed after approval, agent waiting in its session, unknown repo.
 - **cancelled / failed**: terminal, with a reason.
 
-A task is **done** when all of its PRs are merged and all of its subtasks are done. Only then does it stop blocking other tasks.
+A task is **done** when all of its PRs are merged and all of its subtasks are done. Cancelled and rejected subtasks do not count. At least one PR or one done subtask must exist. A container whose subtasks are all cancelled or rejected becomes `cancelled`. Only a done task stops blocking other tasks.
 
 Tracker events (mapping per instance in the config): `new`, `in_progress`, `in_review`, `blocked`, `done`. If an event fails to apply, work does not stop. The error goes on the task and shows in the dashboard.
 
