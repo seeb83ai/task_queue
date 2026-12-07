@@ -182,6 +182,8 @@ tq repo add <path> | tq repo list
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
+In agent context (`TQ_RUN_ID` set, or `.tq-run` in the current folder or a parent) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`.
+
 Agent commands (`TQ_RUN_ID` identifies the run, the task and the PR, so no ids are needed):
 ```
 tq plan submit <file>                     # validate + store, planning -> planned; prints errors, exit 1

@@ -7,6 +7,14 @@ from tq import actions, config, store
 
 EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND = 0, 1, 2
 
+# Everything else is a user command and exits 1 in agent context (new commands are denied by default).
+AGENT_CMDS = {"done", "note", "plan", "pr", "add", "list", "show"}
+AGENT_HELP = "tq done, tq note, tq plan submit, tq pr reply, tq add --proposed, tq list, tq show, tq repo list"
+
+
+def agent_may_run(args):
+    return args.cmd in AGENT_CMDS or (args.cmd == "repo" and args.repo_cmd == "list")
+
 
 def parser():
     p = argparse.ArgumentParser(prog="tq")
@@ -54,6 +62,11 @@ def parser():
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    run_id = actions.run_id_here()
+    if run_id and not agent_may_run(args):
+        name = "tq repo add" if args.cmd == "repo" else f"tq {args.cmd}"
+        print(f"{name} is a user command; agents may only use: {AGENT_HELP}", file=sys.stderr)
+        return EXIT_INVALID
     cfg = config.load()
     if args.cmd == "init":
         p = config.path()
@@ -79,7 +92,7 @@ def main(argv=None):
 
     db = store.connect(config.db_path(cfg))
     try:
-        return command(db, cfg, args)
+        return command(db, cfg, args, agent=bool(run_id))
     except actions.Invalid as e:
         print(e, file=sys.stderr)
         return EXIT_INVALID
@@ -140,9 +153,11 @@ def install_service():
     return EXIT_OK
 
 
-def command(db, cfg, args):
+def command(db, cfg, args, agent=False):
     if args.cmd == "add":
-        print(actions.add(db, args.input, priority=args.priority, proposed=args.proposed, source=args.source,
+        # agents only propose, and cannot pick their label (actions.add then sets agent:<run_id>)
+        proposed, source = (True, None) if agent else (args.proposed, args.source)
+        print(actions.add(db, args.input, priority=args.priority, proposed=proposed, source=source,
                           repo=args.repo, cfg=cfg, plan_mode=args.plan))
     elif args.cmd == "repo" and args.repo_cmd == "add":
         entry = actions.repo_add(cfg, args.path, None if args.no_agent else lambda p: confirm_checks(cfg, p, args.yes))
