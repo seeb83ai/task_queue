@@ -133,6 +133,39 @@ def test_auto_approve(env, cfg, fake_claude):
     assert store.get_task(db, tid)["state"] == "approved"
 
 
+def test_auto_approve_per_repo(env, cfg, fake_claude):
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets")}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Auto", body="b", source="user", state="new", plan_mode="none", repo="api")
+
+    plan_step.tick(db, cfg)   # no setting anywhere: waits for the user
+    assert store.get_task(db, tid)["state"] == "planned"
+
+    cfg["repos"][0]["auto_approve_plans"] = True
+    plan_step.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "approved"
+
+
+def test_empty_repo_setting_falls_back_to_global(env, cfg, fake_claude):
+    cfg["workflow"] = {"auto_approve_plans": True}
+    cfg["repos"][0]["auto_approve_plans"] = None      # `auto_approve_plans:` with no value in YAML
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets")}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Auto", body="b", source="user", state="new", plan_mode="none", repo="api")
+    plan_step.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "approved"
+
+
+def test_auto_approve_repo_off_beats_global(env, cfg, fake_claude):
+    cfg["workflow"] = {"auto_approve_plans": True}
+    cfg["repos"][0]["auto_approve_plans"] = False
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets")}
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Manual", body="b", source="user", state="new", plan_mode="none", repo="api")
+    plan_step.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "planned"
+
+
 def test_session_folder_names_the_run(env, cfg, fake_claude):
     db = store.connect(env / "tq.db")
     store.add_task(db, title="t", source="user", state="new")

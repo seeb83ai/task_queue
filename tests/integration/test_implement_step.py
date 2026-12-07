@@ -66,6 +66,27 @@ def test_green_checks_push_and_open_draft_pr(env, setup, fake_claude, repo):
     assert (env / "wt" / "tq" / "add-ok-file-add-ok-file" / "api").exists()          # kept for step 4
 
 
+def test_finished_session_leaves_the_agent_overview(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    [sid] = fake_claude.sessions()
+    implement.tick(db, cfg)
+    assert sid not in fake_claude.sessions()
+
+
+def test_remove_finished_can_be_switched_off(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    cfg["agents"]["remove_finished"] = False
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    [sid] = fake_claude.sessions()
+    implement.tick(db, cfg)
+    assert sid in fake_claude.sessions() and "status" not in fake_claude.sessions()[sid]   # stopped, still listed
+
+
 def test_red_checks_resume_then_needs_user(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     fake_claude.behave('cd api && git commit -q --allow-empty -m wip && tq done')        # never creates ok.txt

@@ -333,7 +333,7 @@ Trust is inherited by plain subdirectories, **but not by a git worktree inside a
 | no `status` (after `claude stop` or exit) | no live process | `exited` |
 | id not listed | unknown or removed | `unknown` |
 
-**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`. The conversation stays available for `--resume`. tq never calls `claude rm`.
+**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`, then `claude rm <id>` unless `agents.remove_finished` is `false`. `rm` only drops the session from `claude agents`; the conversation stays available for `claude --resume`.
 
 ### Logs
 `claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.

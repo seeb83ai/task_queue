@@ -38,7 +38,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     store.update_run(db, run_id, model=model)
     try:
         sid = agents.start(
-            cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],
+            cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=impl[0] if impl and not busy and agents.exists(impl[0]) else None,
             name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
@@ -56,12 +56,12 @@ def finish_fix(db, cfg, run):
     if git.rebase_in_progress(wt):
         store.update_run(db, run["id"], result="failed")
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
-        agents.stop(run["session_id"])
+        agents.stop(run["session_id"], cfg)
         return
     git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase")
     db.execute("UPDATE prs SET fix_rounds=fix_rounds+1 WHERE id=?", (pr["id"],))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
-    agents.stop(run["session_id"])
+    agents.stop(run["session_id"], cfg)
 
 
 def poll(db, cfg, pr):

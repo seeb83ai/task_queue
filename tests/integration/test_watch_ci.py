@@ -68,6 +68,17 @@ def test_fix_resumes_implement_session_when_free(setup, fake_claude):
     assert call["argv"][call["argv"].index("--resume") + 1] == "impl0001-0000-4000-8000-000000000000"
 
 
+def test_fix_starts_fresh_when_the_implement_session_was_removed(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'gone0001', 'x', 'stopped')", (tid,))
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
+    assert "--resume" not in call["argv"] and "boom" in call["argv"][-1]
+    assert store.get_task(db, tid)["attention"] is None
+
+
 def test_fix_rounds_limit_needs_user(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
     db.execute("UPDATE prs SET fix_rounds=2")

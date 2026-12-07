@@ -27,6 +27,8 @@ models:
 
 # Applies to every agent in every repo.
 agents:
+  remove_finished: true         # finished sessions leave `claude agents` (conversation stays for `claude --resume`).
+                                # Fix agents then start fresh instead of resuming the implement session; set false to keep resuming.
   permission_mode: auto          # Claude Code classifier approves safe commands; acceptEdits stops at every unlisted command
   # true only when tq and Claude's background service run isolated (container or separate user
   # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it. With false, tq refuses
@@ -69,7 +71,7 @@ agents:
 
 workflow:
   plan_mode: light             # full (grill-me) | light (ask only when unclear) | none (ticket is the plan)
-  auto_approve_plans: false
+  auto_approve_plans: false    # can be set per repo too (`auto_approve_plans:` in the repo entry); the repo value wins
   check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
   item_retries: 5              # one failing PR/run/reply/ticket: retries with backoff, then needs_user
