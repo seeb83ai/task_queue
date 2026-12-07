@@ -48,6 +48,19 @@ def token(url):
     return re.search(rb'name="tq-token" content="([^"]+)"', get(url + "/")[2])[1].decode()
 
 
+def test_token_survives_a_service_restart(env):
+    """An open dashboard page must keep working when the service restarts (it holds the old token)."""
+    store.connect(env / "tq.db")
+    first = web.start(env / "tq.db", host="127.0.0.1", port=0)
+    old = token(f"http://127.0.0.1:{first.server_port}")
+    first.shutdown()
+    second = web.start(env / "tq.db", host="127.0.0.1", port=0)
+    try:
+        assert token(f"http://127.0.0.1:{second.server_port}") == old
+    finally:
+        second.shutdown()
+
+
 def post(url, body=None):
     req = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "X-TQ-Token": token(url.split("/api/")[0])})
@@ -147,9 +160,9 @@ def test_post_guards(server):
     assert paused(server) is True
 
 
-def test_token_stable_per_server_and_unique(server, env):
+def test_token_stable_per_server_and_unique_per_database(server, env):
     assert token(server) == token(server)
-    other = web.start(env / "tq.db", host="127.0.0.1", port=0)
+    other = web.start(env / "other.db", host="127.0.0.1", port=0)
     try:
         assert token(f"http://127.0.0.1:{other.server_port}") != token(server)
     finally:

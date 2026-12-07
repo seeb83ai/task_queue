@@ -49,8 +49,10 @@ def start(db_path, host, port, cfg=None):
     if not loopback(host):
         raise ValueError(f"dashboard host {host!r} is not loopback: bind it to 127.0.0.1 "
                          "and reach it from other machines through an SSH tunnel")
-    token = secrets.token_urlsafe(32)
     db = store.connect(db_path)
+    # kept in the DB so a page opened before a service restart keeps working (the service restarts often)
+    db.execute("INSERT OR IGNORE INTO meta VALUES ('web_token', ?)", (secrets.token_urlsafe(32),))   # first start wins
+    token = store.get_meta(db, "web_token")
     lock = threading.Lock()  # ponytail: one shared connection behind a lock, fine for a local dashboard
 
     class Handler(BaseHTTPRequestHandler):
