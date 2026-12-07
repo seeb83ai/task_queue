@@ -117,6 +117,7 @@ MIGRATIONS = [
     "ALTER TABLE tasks ADD COLUMN refreshed_state TEXT;",
     "ALTER TABLE prs ADD COLUMN ci_rerun_at TEXT;",
     "ALTER TABLE deps ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE runs ADD COLUMN misses INTEGER NOT NULL DEFAULT 0;",
 ]
 
 

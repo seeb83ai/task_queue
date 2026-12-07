@@ -129,10 +129,12 @@ def test_failing_session_status_does_not_stop_other_runs(prs, fake_claude, monke
     runs = [store.start_pr_run(db, t, p, "fix_ci") for t, p in ((t1, p1), (t2, p2))]
     for run in runs:
         store.update_run(db, run, session_id=f"s{run}")
+    fake_claude.add("other")                                     # a non-empty list; s2 is not in it
+    store.update_run(db, runs[1], misses=4)                      # the 5th miss fails the run
     fail_on(monkeypatch, agents, "status", lambda sid, sessions: sid == f"s{runs[0]}")
     watch.runs_tick(db, cfg)
     result = {r["id"]: r["result"] for r in store.list_table(db, "runs")}
-    assert result == {runs[0]: "running", runs[1]: "failed"}     # s2 is unknown to claude: exited
+    assert result == {runs[0]: "running", runs[1]: "failed"}     # s2 is unknown to claude
     assert "session" in store.get_task(db, t1)["error"]
 
 

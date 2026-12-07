@@ -91,6 +91,22 @@ def fake_claude(env, monkeypatch):
             data = self.sessions() | {sid: {"kind": "background", "pid": 1, "status": "idle"} | fields}
             (home / "sessions.json").write_text(json.dumps(data))
 
+        def list_empty(self, times=1):
+            """`claude agents` prints [] the next `times` calls."""
+            home.mkdir(parents=True, exist_ok=True)
+            (home / "agents-empty").write_text(str(times))
+
+        def list_fail(self, times=1):
+            """`claude agents` exits 1 the next `times` calls."""
+            home.mkdir(parents=True, exist_ok=True)
+            (home / "agents-fail").write_text(str(times))
+
+        def forget(self, sid):
+            """The session vanishes from the list; a dummy keeps the list non-empty."""
+            data = self.sessions()
+            data.pop(sid)
+            (home / "sessions.json").write_text(json.dumps(data | {"dummy": {"kind": "background", "pid": 1, "status": "idle"}}))
+
         def exit(self, sid):
             """The session's process is gone."""
             data = self.sessions()
