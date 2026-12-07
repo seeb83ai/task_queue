@@ -2,7 +2,7 @@
 """Fake `claude` CLI for tests. Mirrors the real output formats (docs/spikes/claude-observability.md).
 
 State lives in $FAKE_CLAUDE_HOME/sessions.json; every call is appended to calls.jsonl.
-A --bg session runs $FAKE_CLAUDE_BEHAVIOR (a shell snippet) in its cwd with FAKE_PROMPT set,
+A --bg session runs $FAKE_CLAUDE_BEHAVIOR (a shell snippet) in its cwd with FAKE_PROMPT and CLAUDE_CODE_SESSION_ID set,
 then turns idle. --resume starts a NEW session (new id) and leaves the old one untouched, like the
 real CLI. FAKE_CLAUDE_FAIL makes --bg fail with that message.
 """
@@ -37,7 +37,16 @@ with open(home / "calls.jsonl", "a") as f:
 
 if args[:1] == ["_run"]:                      # internal: run behaviour, then go idle
     sid = args[1]
-    subprocess.run(os.environ.get("FAKE_CLAUDE_BEHAVIOR", "true"), shell=True)
+    if os.environ.get("TQ_DB"):              # like a real session's boot time: tq stores the id after --bg returns
+        import sqlite3
+        import time
+        for _ in range(200):
+            with sqlite3.connect(os.environ["TQ_DB"], timeout=5) as c:
+                if c.execute("SELECT 1 FROM runs WHERE session_id=?", (sid,)).fetchone():
+                    break
+            time.sleep(0.02)
+    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": f"{sid}-0000-4000-8000-000000000000"}
+    subprocess.run(os.environ.get("FAKE_CLAUDE_BEHAVIOR", "true"), shell=True, env=env)
     update(lambda d: d[sid].update(status="idle", state="done") if d[sid].get("status") else None)
 elif args[:1] == ["agents"]:
     print(json.dumps(update(lambda d: [{"id": k, "sessionId": f"{k}-0000-4000-8000-000000000000", **v}

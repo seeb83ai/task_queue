@@ -1,5 +1,6 @@
 import pytest
 
+from conftest import as_agent
 from tq import actions, store
 
 
@@ -20,9 +21,11 @@ def test_add_proposed(db):
 
 
 def test_proposed_from_agent_uses_run_id(db, monkeypatch):
-    monkeypatch.setenv("TQ_RUN_ID", "7")
+    tid = actions.add(db, "x")
+    run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
+    as_agent(monkeypatch, db, run)
     t = store.get_task(db, actions.add(db, "SQL injection in X", proposed=True))
-    assert t["source"] == "agent:7"
+    assert t["source"] == f"agent:{run}"
 
 
 def test_proposed_dedup_while_open(db):
@@ -74,20 +77,18 @@ def test_priority_retry_cancel(db):
     assert store.get_task(db, tid)["state"] == "cancelled"
 
 
-def test_current_run_from_session_file(db, tmp_path, monkeypatch):
-    """claude --bg sessions run in Claude's background service and do not get our env;
-    the run id comes from .tq-run in the session folder (found from any subfolder)."""
+def test_current_run_from_session_id(db, monkeypatch):
+    """claude --bg sessions do not get our env, but every agent shell has CLAUDE_CODE_SESSION_ID;
+    its first 8 characters are the short id tq stores in runs.session_id."""
     tid = actions.add(db, "x")
     run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
-    session = tmp_path / "plan-1"
-    (session / "repo" / "src").mkdir(parents=True)
-    (session / ".tq-run").write_text(str(run))
-    monkeypatch.delenv("TQ_RUN_ID", raising=False)
-    monkeypatch.chdir(session / "repo" / "src")
+    as_agent(monkeypatch, db, run)
     assert actions.current_run(db)["id"] == run
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(actions.Invalid):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "ffffffff-0000-4000-8000-000000000000")
+    with pytest.raises(actions.Invalid, match="not in a tq session"):
         actions.current_run(db)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    assert actions.run_here(db) is None
 
 
 @pytest.mark.parametrize("cmd", [

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from conftest import as_agent
 from tq import cli
 
 
@@ -56,7 +57,7 @@ def test_plan_submit_validation(env, cfg, capsys, monkeypatch):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="planning")
     run_id = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
-    monkeypatch.setenv("TQ_RUN_ID", str(run_id))
+    as_agent(monkeypatch, db, run_id)
     bad = env / "bad.md"; bad.write_text("---\nprs: [{key: a, repo: nope}]\n---\n")
     code = cli.main(["plan", "submit", str(bad)])
     err = capsys.readouterr().err
@@ -90,7 +91,7 @@ def test_pr_reply_needs_pr_run(env, capsys, monkeypatch):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="in_review")
     run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'implement', 'x')", (tid,)).lastrowid
-    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    as_agent(monkeypatch, db, run)
     assert cli.main(["pr", "reply", "r:1", "hi"]) == 1
 
 
@@ -102,7 +103,7 @@ def test_pr_reply_rejects_unknown_comment(env, capsys, monkeypatch):
                        (tid,)).lastrowid
     run = store.start_pr_run(db, tid, pr_id, "fix_review")
     store.update_run(db, run, comment_ids='["r:1"]')
-    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    as_agent(monkeypatch, db, run)
     assert cli.main(["pr", "reply", "r:2", "hi"]) == 1
     assert "r:2" in capsys.readouterr().err
     assert db.execute("SELECT count(*) FROM replies").fetchone()[0] == 0
@@ -226,7 +227,7 @@ def agent_setup(env, monkeypatch):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="proposed")
     run_id = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
-    monkeypatch.setenv("TQ_RUN_ID", str(run_id))
+    as_agent(monkeypatch, db, run_id)
     return db, run_id
 
 
@@ -254,14 +255,68 @@ def test_user_commands_not_gated_without_agent_context(env, cfg, repo, capsys, c
     assert GATE not in capsys.readouterr().err
 
 
-def test_tq_run_file_makes_agent_context(env, cfg, capsys, monkeypatch):
-    agent_setup(env, monkeypatch)
-    monkeypatch.delenv("TQ_RUN_ID")
-    (env / ".tq-run").write_text("1\n")
-    sub = env / "a" / "b"
-    sub.mkdir(parents=True)
-    monkeypatch.chdir(sub)
-    assert cli.main(["approve", "1"]) == 1 and GATE in capsys.readouterr().err
+def two_fix_runs(env):
+    """One task, two PRs in two repos, one running fix run each (sessions aaaaaaaa and bbbbbbbb)."""
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="in_review")
+    runs = []
+    for repo, sid in (("api", "aaaaaaaa"), ("web", "bbbbbbbb")):
+        pr = db.execute("INSERT INTO prs (task_id, repo, number, url, branch, key) VALUES (?, ?, 1, 'u', 'b', ?)",
+                        (tid, repo, repo)).lastrowid
+        run = store.start_pr_run(db, tid, pr, "fix_review")
+        store.update_run(db, run, session_id=sid)
+        runs.append(run)
+    return db, runs
+
+
+def results(db, runs):
+    return [db.execute("SELECT result FROM runs WHERE id=?", (r,)).fetchone()[0] for r in runs]
+
+
+def test_parallel_fix_runs_each_finish_their_own(env, capsys, monkeypatch):
+    """Two fix runs of one multi-repo task share the session folder; the session id tells them apart."""
+    db, (a, b) = two_fix_runs(env)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "aaaaaaaa-0000-4000-8000-000000000000")
+    assert cli.main(["done"]) == 0
+    assert results(db, [a, b]) == ["done", "running"]
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "bbbbbbbb-0000-4000-8000-000000000000")
+    assert cli.main(["done"]) == 0
+    assert results(db, [a, b]) == ["done", "done"]
+
+
+def test_tq_run_id_has_no_effect(env, capsys, monkeypatch):
+    db, (a, b) = two_fix_runs(env)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "aaaaaaaa-0000-4000-8000-000000000000")
+    monkeypatch.setenv("TQ_RUN_ID", str(b))
+    assert cli.main(["done"]) == 0
+    assert results(db, [a, b]) == ["done", "running"]
+
+
+def test_unknown_session_is_not_agent_context(env, cfg, capsys, monkeypatch):
+    """The user's own Claude session has a session id that matches no run."""
+    db, (a, b) = two_fix_runs(env)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "ffffffff-0000-4000-8000-000000000000")
+    assert cli.main(["done"]) == 1
+    assert "not in a tq session" in capsys.readouterr().err
+    assert results(db, [a, b]) == ["running", "running"]
+    cli.main(["approve", "1"])
+    assert GATE not in capsys.readouterr().err
+
+
+def test_fix_run_that_resumes_implement_session_wins(env, capsys, monkeypatch):
+    """A fix run resumes the implement session: same session id, newer run."""
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="in_review")
+    impl = db.execute("INSERT INTO runs (task_id, role, started_at, result, session_id) "
+                      "VALUES (?, 'implement', 'x', 'done', 'aaaaaaaa')", (tid,)).lastrowid
+    pr = db.execute("INSERT INTO prs (task_id, repo, number, url, branch, key) VALUES (?, 'api', 1, 'u', 'b', 'k')",
+                    (tid,)).lastrowid
+    fix = store.start_pr_run(db, tid, pr, "fix_ci")
+    as_agent(monkeypatch, db, fix)
+    assert cli.main(["done"]) == 0
+    assert results(db, [impl, fix]) == ["done", "done"]
 
 
 def test_agent_add_is_always_proposed(env, capsys, monkeypatch):

@@ -6,7 +6,7 @@ from tq import actions, git, store
 from tq.platforms.fake import Fake
 from tq.steps import watch
 
-from conftest import git as sh
+from conftest import as_agent, git as sh
 
 BRANCH = "tq/t1-review"
 
@@ -53,7 +53,7 @@ def test_reply_to_unknown_comment_is_rejected(setup, fake_claude, monkeypatch):
     db, cfg, tid, pr, fake = setup
     run = store.start_pr_run(db, tid, pr, "fix_review")
     store.update_run(db, run, comment_ids='["r:5"]')
-    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    as_agent(monkeypatch, db, run)
     for bad in ("r:1/../../../x/issues/9/comments?", "r:6"):
         with pytest.raises(actions.Invalid):
             actions.reply(db, bad, "x")
@@ -98,7 +98,7 @@ def test_comments_during_fix_are_batched_into_next_round(setup, fake_claude):
 def test_reply_is_queued_and_posted_by_service(setup, fake_claude, monkeypatch):
     db, cfg, tid, pr, fake = setup
     run = store.start_pr_run(db, tid, pr, "fix_review")
-    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    as_agent(monkeypatch, db, run)
     store.update_run(db, run, comment_ids='["r:5"]')
     actions.reply(db, "r:5", "Renamed, thanks")
     assert fake.prs()[0].get("replies") is None           # not posted by the agent process

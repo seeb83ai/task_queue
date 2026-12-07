@@ -64,22 +64,22 @@ def parser():
 
 def main(argv=None):
     args = parser().parse_args(argv)
-    run_id = actions.run_id_here()
-    if run_id and not agent_may_run(args):
-        name = "tq repo add" if args.cmd == "repo" else f"tq {args.cmd}"
-        print(f"{name} is a user command; agents may only use: {AGENT_HELP}", file=sys.stderr)
-        return EXIT_INVALID
     try:
         cfg = config.load()
     except config.ConfigError as e:
         print(e, file=sys.stderr)
+        return EXIT_INVALID
+    db = store.connect(config.db_path(cfg))   # the gate needs it: agent context = this shell's session id names a run
+    run = actions.run_here(db)
+    if run and not agent_may_run(args):
+        name = "tq repo add" if args.cmd == "repo" else f"tq {args.cmd}"
+        print(f"{name} is a user command; agents may only use: {AGENT_HELP}", file=sys.stderr)
         return EXIT_INVALID
     if args.cmd == "init":
         p = config.path()
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(config.EXAMPLE.read_text())
-        store.connect(config.db_path(cfg))
         print(f"config: {p}\ndb: {config.db_path(cfg)}")
         print(f"once: run `claude` in {config.worktrees(cfg)} and accept the trust prompt (agents work there)")
         config.worktrees(cfg).mkdir(parents=True, exist_ok=True)
@@ -104,9 +104,8 @@ def main(argv=None):
         daemon.run(db_path, cfg)
         return EXIT_OK
 
-    db = store.connect(config.db_path(cfg))
     try:
-        return command(db, cfg, args, agent=bool(run_id))
+        return command(db, cfg, args, agent=bool(run))
     except actions.Invalid as e:
         print(e, file=sys.stderr)
         return EXIT_INVALID

@@ -37,7 +37,7 @@ Dependencies: `httpx`, `pyyaml`. Dev dependencies: `pytest`, `pytest-asyncio`, `
 | Config | `~/.config/tq/config.yaml` | `TQ_CONFIG` |
 | DB | `service.db` | `TQ_DB` |
 | Worktrees | `service.worktrees`; a session folder `<worktrees>/<session>/` holds one worktree per repo (`<session>/<repo>/`), so Claude Code trusts the session through its parent | – |
-| Agent run id | – | `TQ_RUN_ID` (set by `agents` for every session) |
+| Agent run id | – | `CLAUDE_CODE_SESSION_ID` (set by Claude Code in every agent shell; its first 8 characters = `runs.session_id`) |
 
 ## 3. Schema
 
@@ -193,9 +193,9 @@ tq repo add <path> [--no-agent] [--yes --trust-checks] | tq repo list
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
-In agent context (`TQ_RUN_ID` set, or `.tq-run` in the current folder or a parent) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
+In agent context (the first 8 characters of `CLAUDE_CODE_SESSION_ID` match `runs.session_id` of a run) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
 
-Agent commands (`TQ_RUN_ID` identifies the run, the task and the PR, so no ids are needed):
+Agent commands (the session id identifies the run, the task and the PR, so no ids are needed; the newest run with that `session_id` wins):
 ```
 tq plan submit <file>                     # validate + store, planning -> planned; prints errors, exit 1
 tq done                                   # run finished its job
@@ -254,7 +254,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_RUN_ID`, `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 
@@ -363,7 +363,20 @@ explanations inside string values unless the prompt forbids it.
 ### Environment of background sessions
 `claude --bg` hands the session to Claude's background service. The session does **not** get the environment
 of the process that ran `claude --bg`. Consequences:
-- `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. Fix: `.tq-run` in the session folder.
+- `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. A `.tq-run` file in the session folder also failed:
+  two fix runs of one multi-repo task share that folder, so the second run overwrote the first run's id.
+  Fix: an agent `tq` call finds its run by `CLAUDE_CODE_SESSION_ID[:8]` = `runs.session_id`, newest run first
+  (if `claude --bg --resume` keeps the short id, a fix run that resumes the implement session shares it; not measured). An id that matches no run (the user's own
+  interactive session) is not agent context. Measured on Claude Code 2.1.337:
+  - every agent shell, subagents included, has `CLAUDE_CODE_SESSION_ID` (full UUID); its first 8 characters are
+    the short id that `claude --bg` prints;
+  - after `cd` through a symlink the next Bash call starts in the resolved path, so per-run folders with
+    symlinked worktrees cannot carry a run id either.
+  - Race: tq stores `runs.session_id` after `claude --bg` returns; an agent that calls `tq` before that gets
+    "not in a tq session" and can retry. In that window the user-command gate is also open (accepted: the window
+    is the session's boot time).
+  - Limits: an agent under the same uid can still set `CLAUDE_CODE_SESSION_ID` or open the DB. The goal is only
+    that one agent's `tq done` never finishes another run by accident.
 - **Removing tokens from the environment has no effect**: agents see the background service's environment.
   `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
   GitHub.
