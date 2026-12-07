@@ -1,4 +1,7 @@
 import itertools
+import sqlite3
+import threading
+import time
 
 import pytest
 
@@ -57,6 +60,35 @@ def test_schema_is_migrated_once(tmp_path):
     db = store.connect(tmp_path / "t.db")  # second open must not fail
     assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(len(store.MIGRATIONS))
     assert {"head_sha", "head_sha_at"} <= {r[1] for r in db.execute("PRAGMA table_info(prs)")}
+
+
+def test_concurrent_connect_migrates_once(tmp_path):
+    path = tmp_path / "t.db"
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("PRAGMA journal_mode=WAL")
+    holder.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    holder.execute("BEGIN IMMEDIATE")
+    result = {}
+
+    def run():
+        try:
+            result["db"] = store.connect(path)
+        except Exception as e:
+            result["err"] = e
+
+    th = threading.Thread(target=run)
+    th.start()
+    time.sleep(0.5)  # thread is now waiting on the lock
+    for sql in store.MIGRATIONS:
+        for stmt in sql.split(";"):
+            if stmt.strip():
+                holder.execute(stmt)
+    holder.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(len(store.MIGRATIONS)),))
+    holder.execute("COMMIT")
+    th.join()
+    assert "err" not in result
+    row = result["db"].execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    assert row[0] == str(len(store.MIGRATIONS))
 
 
 def test_transition_stale_read_loses(db, monkeypatch):
