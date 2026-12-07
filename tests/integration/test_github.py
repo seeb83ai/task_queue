@@ -99,6 +99,15 @@ def test_open_pr(gh):
     assert json.loads(r.calls[0].request.content) == {"title": "T", "body": "B", "head": "tq/x", "base": "main", "draft": True}
 
 
+def test_find_pr(gh):
+    g, m = gh
+    r = m.get("/repos/acme/api/pulls").respond(json=[{"number": 9, "html_url": "https://github.com/acme/api/pull/9"}])
+    assert g.find_pr("acme/api", "tq/x") == (9, "https://github.com/acme/api/pull/9")
+    assert (r.calls[0].request.url.params["head"], r.calls[0].request.url.params["state"]) == ("acme:tq/x", "open")
+    r.respond(json=[])
+    assert g.find_pr("acme/api", "tq/x") is None
+
+
 def pr_routes(m, *, merged=False, draft=True, mergeable_state="clean", runs=(), status="pending", status_count=0,
               reviews=(), threads=(), issue_comments=(), review_comments=()):
     m.get("/repos/acme/api/pulls/9").respond(json={"state": "closed" if merged else "open", "merged": merged,

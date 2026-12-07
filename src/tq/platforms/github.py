@@ -119,6 +119,10 @@ class GitHub:
                         {"title": title, "body": body, "head": branch, "base": base, "draft": draft})
         return pr["number"], pr["html_url"]
 
+    def find_pr(self, project, branch):
+        prs = self._get(f"/repos/{project}/pulls", head=f"{project.split('/')[0]}:{branch}", state="open")
+        return (prs[0]["number"], prs[0]["html_url"]) if prs else None
+
     def _checks(self, project, sha):
         return self._get(f"/repos/{project}/commits/{sha}/check-runs")["check_runs"]
 

@@ -69,6 +69,32 @@ def test_green_checks_push_and_open_draft_pr(env, setup, fake_claude, repo):
     assert (env / "wt" / "tq" / "add-ok-file-add-ok-file" / "api").exists()          # kept for step 4
 
 
+def _crash_then_finish(db, cfg, fake, fake_claude, close=False):
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake.open_pr("acme/api", "tq/add-ok-file-add-ok-file", "main", "x", "", draft=True)   # crash: row keeps number NULL
+    if close:
+        fake.set_pr(1, state="closed")
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+
+
+def test_existing_open_pr_is_reused_after_a_crash(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    _crash_then_finish(db, cfg, fake, fake_claude)
+    [opened] = fake.prs()
+    [pr] = store.list_table(db, "prs")
+    assert (pr["number"], pr["url"], pr["state"]) == (1, opened["url"], "draft")
+    assert store.get_task(db, tid)["state"] == "in_review"
+
+
+def test_closed_pr_on_the_branch_is_not_reused(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    _crash_then_finish(db, cfg, fake, fake_claude, close=True)
+    [pr] = store.list_table(db, "prs")
+    assert (len(fake.prs()), pr["number"]) == (2, 2)
+
+
 def test_finished_session_leaves_the_agent_overview(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     fake_claude.behave(COMMIT_OK)

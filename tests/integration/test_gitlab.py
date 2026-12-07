@@ -83,6 +83,15 @@ def test_open_mr_and_mark_ready(gl):
     assert json.loads(put.calls[0].request.content) == {"title": "T"}
 
 
+def test_find_mr(gl):
+    g, m = gl
+    r = m.get(f"/projects/{P}/merge_requests").respond(json=[{"iid": 3, "web_url": "https://x/mr/3"}])
+    assert g.find_pr("group/api", "tq/x") == (3, "https://x/mr/3")
+    assert (r.calls[0].request.url.params["source_branch"], r.calls[0].request.url.params["state"]) == ("tq/x", "opened")
+    r.respond(json=[])
+    assert g.find_pr("group/api", "tq/x") is None
+
+
 def mr_routes(m, *, state="opened", draft=False, pipeline="success", merge_status="mergeable", conflicts=False,
               approvals=0, discussions=(), pipeline_sha="abc"):
     m.get(f"/projects/{P}/merge_requests/3").respond(json={
