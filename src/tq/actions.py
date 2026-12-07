@@ -58,8 +58,11 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
         t = tracker.fetch(ref)
     except LookupError as e:
         raise NotFound(str(e)) from e
-    gated = state == "new" and source != "user" \
-        and t.author not in platforms.trusted_authors(cfg["instances"][instance], tracker)
+    gated = strangers = False
+    if state == "new" and source != "user":   # trusted_authors may call the platform: only when needed
+        trusted = platforms.trusted_authors(cfg["instances"][instance], tracker)
+        strangers = [e for e in t.editors if e not in trusted]
+        gated = t.author not in trusted or bool(strangers)
     if gated:   # only the user's own `tq add <ref>` may start the plan agent on a stranger's ticket
         state = "proposed"
     attention = None
@@ -72,7 +75,9 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
                          refreshed_state=state,
                          kind="epic" if t.is_epic else "task")
     if gated:
-        note(db, f"imported as proposed: author {t.author} is not a trusted author", task_id=tid)
+        note(db, f"imported as proposed: author {t.author} is not a trusted author" if t.author not in trusted
+             else f"imported as proposed: ticket edited by untrusted {', '.join(e or 'unknown' for e in strangers)}",
+             task_id=tid)
     link(db, cfg, store.get_task(db, tid), t)
     return tid
 

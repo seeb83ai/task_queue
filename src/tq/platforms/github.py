@@ -69,6 +69,12 @@ class GitHub:
         # me() only for 2+ assignees: no extra /user call in the common case
         assignee = self.me() if len(logins) > 1 and self.me() in logins else (logins[0] if logins else None)
         parent = self._optional(f"/repos/{project}/issues/{n}/parent")
+        owner, name = project.split("/", 1)
+        gi = self._gql("""query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
+            editor{login} timelineItems(itemTypes:[RENAMED_TITLE_EVENT],last:1){nodes{... on RenamedTitleEvent{actor{login}}}}}}}""",
+                       owner=owner, name=name, n=int(n))["repository"]["issue"]
+        editors = [(gi["editor"] or {}).get("login")] if gi.get("editor") else []
+        editors += [(x.get("actor") or {}).get("login") for x in gi["timelineItems"]["nodes"]]
         return Ticket(
             ref=ref, instance=self.name, title=i["title"], body=i.get("body") or "", status=i["state"],
             priority=prio, assignee=assignee, url=i["html_url"],
@@ -77,6 +83,7 @@ class GitHub:
             blocked_by=[self._ref(b, project) for b in
                         self._optional(f"/repos/{project}/issues/{n}/dependencies/blocked_by") or []],
             closed=i["state"] == "closed", author=(i.get("user") or {}).get("login"),
+            editors=list(dict.fromkeys(editors)),
             comments=[{"id": str(c["id"]), "author": c["user"]["login"], "body": c["body"] or ""}
                       for c in self._get(f"/repos/{project}/issues/{n}/comments")])
 

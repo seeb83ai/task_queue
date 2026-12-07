@@ -138,3 +138,16 @@ def test_me_equals_fetch_assignee_for_same_user(jira):
     m.get("/issue/PROJ-1").respond(json=issue(flavor))
     m.get("/search/jql" if flavor == "cloud" else "/search").respond(json={"issues": []})
     assert j.me() == j.fetch("PROJ-1").assignee
+
+
+def test_fetch_editors_from_changelog(jira):
+    j, m, flavor = jira
+    uid = "accountId" if flavor == "cloud" else "name"
+    hist = lambda at, field, who: {"created": at, "author": {uid: who}, "items": [{"field": field}]}
+    data = issue(flavor) | {"changelog": {"histories": [
+        hist("2026-01-01T00:00:00.000+0000", "description", "A"), hist("2026-01-03T00:00:00.000+0000", "description", "B"),
+        hist("2026-01-02T00:00:00.000+0000", "summary", "S"), hist("2026-01-04T00:00:00.000+0000", "status", "X")]}}
+    r = m.get("/issue/PROJ-1").respond(json=data)
+    m.get("/search/jql" if flavor == "cloud" else "/search").respond(json={"issues": []})
+    assert set(j.fetch("PROJ-1").editors) == {"S", "B"}
+    assert r.calls[0].request.url.params["expand"] == "changelog"

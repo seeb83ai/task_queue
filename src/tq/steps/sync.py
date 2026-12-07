@@ -31,8 +31,16 @@ def merged_now(db, cfg, task):
     return db.execute("SELECT 1 FROM prs WHERE task_id=? AND state='merged'", (task["id"],)).fetchone() is not None
 
 
-def changed(db, cfg, task, t):
+def changed(db, cfg, task, t, trusted):
     """Title or description changed in the tracker."""
+    strangers = [e for e in t.editors if e not in trusted]
+    if strangers:
+        who = ", ".join(e or "unknown" for e in strangers)
+        actions.note(db, f"ticket edited by untrusted {who} (not given to agents), new text:\n{t.title}\n\n{t.body}",
+                     task_id=task["id"], untrusted=True)
+        store.update_task(db, task["id"], attention=f"ticket edited by untrusted {who}: new text not used (see notes); "
+                          "edit the ticket yourself to take it over, or retry to ignore")
+        return
     if task["state"] in APPROVED:
         actions.note(db, f"ticket changed after approval, new text:\n{untrusted(f'{t.title}\n\n{t.body}')}",
                      task_id=task["id"])
@@ -84,7 +92,7 @@ def refresh(db, cfg, task):
         store.update_task(db, task["id"], priority=t.priority)
     if t.content_hash != task["content_hash"]:
         if (t.title, t.body) != (task["title"], task["body"]):
-            changed(db, cfg, task, t)
+            changed(db, cfg, task, t, trusted)
         store.update_task(db, task["id"], content_hash=t.content_hash)
     store.update_task(db, task["id"], refreshed_state=task["state"])
 
