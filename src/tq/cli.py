@@ -93,8 +93,12 @@ def main(argv=None):
             return EXIT_INVALID
         svc = cfg.get("service", {}).get("dashboard", {})
         host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
+        try:
+            web.start(db_path, host, port, cfg)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return EXIT_INVALID
         print(f"dashboard: http://{host}:{port}")
-        web.start(db_path, host, port, cfg)
         daemon.run(db_path, cfg)
         return EXIT_OK
 

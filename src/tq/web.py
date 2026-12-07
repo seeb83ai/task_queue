@@ -1,9 +1,14 @@
 """Dashboard HTTP server (stdlib). No logic of its own: it reads the store."""
+import hmac
+import ipaddress
 import json
 import re
+import secrets
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from urllib.parse import urlsplit
 
 from tq import actions, store, usage
 
@@ -27,8 +32,22 @@ def state(db, cfg=None):
             "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct}}
 
 
+def loopback(name):
+    """True for `localhost` or a loopback IP literal (127.0.0.0/8, ::1)."""
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name or "").is_loopback
+    except ValueError:
+        return False
+
+
 def start(db_path, host, port, cfg=None):
     """Start the server in a daemon thread; returns the server (has .thread, .shutdown())."""
+    if not loopback(host):
+        raise ValueError(f"dashboard host {host!r} is not loopback: bind it to 127.0.0.1 "
+                         "and reach it from other machines through an SSH tunnel")
+    token = secrets.token_urlsafe(32)
     db = store.connect(db_path)
     lock = threading.Lock()  # ponytail: one shared connection behind a lock, fine for a local dashboard
 
@@ -44,10 +63,26 @@ def start(db_path, host, port, cfg=None):
             self.end_headers()
             self.wfile.write(data)
 
+        def forbidden(self):
+            """Block DNS rebinding (Host) and cross-site writes (Content-Type, Origin, token)."""
+            h = self.headers
+            ok = loopback(urlsplit("//" + (h.get("Host") or "")).hostname)
+            if ok and self.command == "POST":
+                origin = h.get("Origin")
+                ok = ((h.get("Content-Type") or "").split(";")[0].strip().lower() == "application/json"
+                      and (origin is None or loopback(urlsplit(origin).hostname))
+                      and hmac.compare_digest(h.get("X-TQ-Token") or "", token))
+            if not ok:
+                self.send(403, {"error": "forbidden"})
+            return not ok
+
         def do_GET(self):
+            if self.forbidden():
+                return
             if self.path in STATIC:
                 name, ctype = STATIC[self.path]
-                return self.send(200, (files("tq") / "static" / name).read_bytes(), ctype)
+                data = (files("tq") / "static" / name).read_bytes()
+                return self.send(200, data.replace(b"__TQ_TOKEN__", token.encode()) if self.path == "/" else data, ctype)
             with lock:
                 if self.path == "/api/state":
                     return self.send(200, state(db, cfg))
@@ -59,6 +94,8 @@ def start(db_path, host, port, cfg=None):
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.forbidden():
+                return
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 with lock:
@@ -78,7 +115,9 @@ def start(db_path, host, port, cfg=None):
             except actions.NotFound as e:
                 self.send(404, {"error": str(e)})
 
-    srv = ThreadingHTTPServer((host, port), Handler)
+    Server = type("Server", (ThreadingHTTPServer,), {"address_family": socket.AF_INET6}) if ":" in host \
+        else ThreadingHTTPServer
+    srv = Server((host, port), Handler)
     srv.thread = threading.Thread(target=srv.serve_forever, daemon=True)
     srv.thread.start()
     return srv

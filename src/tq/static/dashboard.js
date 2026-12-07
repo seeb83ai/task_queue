@@ -136,7 +136,8 @@ function showView() {
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("active", a.hash === `#${view}`));
 }
 
-const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json",
+  "X-TQ-Token": document.querySelector('meta[name="tq-token"]').content },
   body: JSON.stringify(body || {}) });
 
 async function act(id, action, body = {}) {
