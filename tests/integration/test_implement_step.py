@@ -76,8 +76,30 @@ def test_red_checks_resume_then_needs_user(env, setup, fake_claude):
     resumes = [c for c in fake_claude.calls() if "--resume" in c["argv"]]
     assert len(resumes) == 2 and "test -f ok.txt" in resumes[0]["argv"][-1]
     task = store.get_task(db, tid)
-    assert task["state"] == "implementing" and "checks failed" in task["attention"]
+    assert task["state"] == "approved" and "checks failed" in task["attention"]
     assert fake.prs() == []
+    assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
+
+
+def test_retry_after_exhausted_checks_starts_new_run(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    fake_claude.behave('cd api && git commit -q --allow-empty -m wip && tq done')
+    implement.tick(db, cfg)
+    for _ in range(3):
+        fake_claude.wait_idle()
+        implement.tick(db, cfg)
+    starts = lambda: [c for c in fake_claude.calls() if "--bg" in c["argv"] and "--resume" not in c["argv"]]
+    assert len(starts()) == 1
+    fake_claude.behave(COMMIT_OK)
+    actions.act(db, cfg, tid, "retry")
+    implement.tick(db, cfg)
+    assert len(starts()) == 2
+    runs = [r for r in store.list_table(db, "runs") if r["role"] == "implement" and r["result"] == "running"]
+    assert len(runs) == 1
+    assert store.get_task(db, tid)["state"] == "implementing"
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "in_review"
 
 
 def test_no_commits_counts_as_failed_check(env, setup, fake_claude):
