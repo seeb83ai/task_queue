@@ -71,7 +71,12 @@ def fake_claude(env, monkeypatch):
 
         def sessions(self):
             p = home / "sessions.json"
-            return json.loads(p.read_text()) if p.exists() else {}
+            for _ in range(50):             # the fake claude rewrites the file: an empty read is a race
+                try:
+                    return json.loads(p.read_text()) if p.exists() else {}
+                except json.JSONDecodeError:
+                    time.sleep(0.02)
+            return json.loads(p.read_text())
 
         def add(self, sid, **fields):
             """A session tq did not start in this test (default: alive and idle)."""
