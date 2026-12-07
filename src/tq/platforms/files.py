@@ -10,6 +10,11 @@ from tq.models import Ticket
 CLOSED = {"done", "closed", "cancelled"}
 
 
+def user_id(v):
+    # ponytail: e-mail local part = user; two e-mails with the same local part compare equal
+    return str(v).strip().casefold().partition("@")[0] if v else None
+
+
 class Files:
     def __init__(self, name, inst):
         self.name = name
@@ -40,12 +45,12 @@ class Files:
         comments = [{"id": ts, "author": "", "body": body.strip()}
                     for ts, body in re.findall(r"^## Comment (\S+)\n(.*?)(?=^## Comment |\Z)", comment_text, re.S | re.M)]
         return Ticket(ref=ref, instance=self.name, title=meta.get("title", path.stem), body=body, status=status,
-                      priority=meta.get("priority"), assignee=meta.get("assignee"), url=str(path),
+                      priority=meta.get("priority"), assignee=user_id(meta.get("assignee")), url=str(path),
                       parent=meta.get("parent"), children=children, blocked_by=meta.get("blocked_by") or [],
                       closed=status in CLOSED, comments=comments, is_epic=meta.get("type") == "epic")
 
     def me(self):
-        return self.inst_user
+        return user_id(self.inst_user)
 
     def search(self):
         if not self.auto_import:

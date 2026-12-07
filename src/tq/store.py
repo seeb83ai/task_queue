@@ -103,6 +103,7 @@ MIGRATIONS = [
     );
     """,
     "ALTER TABLE runs ADD COLUMN comment_ids TEXT;",
+    "ALTER TABLE tasks ADD COLUMN reassigned_to TEXT;",
 ]
 
 
