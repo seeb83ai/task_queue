@@ -112,6 +112,9 @@ def poll(db, cfg, pr):
                                                    (pr["task_id"],)).fetchone():
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']} was closed by hand; retry or cancel")
         return
+    task = db.execute("SELECT attention, paused FROM tasks WHERE id=?", (pr["task_id"],)).fetchone()
+    if task["attention"] or task["paused"]:
+        return      # SPEC: no step acts on a task with attention or paused; merged/closed above is still tracked
     if st.sha is not None and st.sha != pr["head_sha"]:
         # ticket #63: after our own push the platform can report the old SHA for a while; git is the authority
         if pr["head_sha"] and git.remote_head(repo["path"], pr["branch"]) == pr["head_sha"]:
@@ -279,7 +282,7 @@ def tick(db, cfg):
     runs_tick(db, cfg)
     for pr in db.execute(f"""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
                              WHERE p.state IN {ACTIVE} AND p.number IS NOT NULL
-                             AND t.state IN ('in_review','mergeable') AND t.attention IS NULL AND t.paused=0
+                             AND t.state IN ('in_review','mergeable')
                              ORDER BY p.id""").fetchall():
         guarded(db, cfg, "poll", pr["id"], pr["task_id"], poll, db, cfg, dict(pr))
     update_task_states(db)
