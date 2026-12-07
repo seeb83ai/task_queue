@@ -1,5 +1,12 @@
-import pytest
 import json
+import os
+import select
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
 
 from tq import cli
 
@@ -247,3 +254,51 @@ def test_unsafe_allowlist_refused(env, capsys):
     assert cli.main(["list"]) == cli.EXIT_INVALID
     err = capsys.readouterr().err
     assert '"Bash(uv *)"' in err and "agents.sandbox" in err
+
+
+TQ = Path(sys.executable).parent / "tq"
+
+
+def _serve():
+    # stderr to DEVNULL: step logs must not fill a pipe and block the daemon
+    return subprocess.Popen([TQ, "serve"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                            env=os.environ | {"PYTHONUNBUFFERED": "1"})
+
+
+def _ready(p):
+    assert select.select([p.stdout], [], [], 10)[0], "daemon printed nothing"
+    assert "dashboard:" in p.stdout.readline()
+
+
+def _minimal_config(env):
+    # no instances (sync must not reach GitHub); port 0 so only the lock can stop daemon 2
+    (env / "config.yaml").write_text(yaml.safe_dump(
+        {"service": {"worktrees": str(env / "wt"), "dashboard": {"port": 0}}}))
+
+
+def test_second_serve_exits_while_first_runs(env, fake_claude):
+    _minimal_config(env)
+    daemon1 = _serve()
+    try:
+        _ready(daemon1)
+        r = subprocess.run([TQ, "serve"], capture_output=True, text=True, timeout=15)
+        assert r.returncode == 1
+        assert "already runs" in r.stderr
+        assert daemon1.poll() is None
+    finally:
+        daemon1.kill()
+        daemon1.wait()
+
+
+def test_serve_starts_after_killed_daemon(env, fake_claude):
+    _minimal_config(env)
+    daemon1 = _serve()
+    _ready(daemon1)
+    daemon1.kill()
+    daemon1.wait()
+    daemon2 = _serve()
+    try:
+        _ready(daemon2)
+    finally:
+        daemon2.kill()
+        daemon2.wait()

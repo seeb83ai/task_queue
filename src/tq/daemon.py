@@ -1,8 +1,10 @@
 """`tq serve`: run each step's tick at its interval. Agents run as `claude --bg` and survive restarts."""
+import fcntl
 import logging
 import time
 import traceback
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from tq import store
 from tq.steps import implement, merge, plan, sync, watch
@@ -47,6 +49,19 @@ def recover(db, older_than=timedelta(0)):
         store.update_task(db, task["id"], attention=f"run {run['id']} ({run['role']}) never got a session; retry")
         if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
             store.transition(db, task["id"], RESUME_STATE[run["role"]][1])
+
+
+def lock(db_path):
+    """Exclusive lock on <db_path>.lock; None if another daemon holds it. The OS drops it when we die."""
+    path = Path(f"{db_path}.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
 
 
 def run(db_path, cfg):

@@ -85,13 +85,17 @@ def main(argv=None):
     if args.cmd == "install-service":
         return install_service()
     if args.cmd == "serve":
-        from tq import web
+        from tq import daemon, web
+        db_path = config.db_path(cfg)
+        held = daemon.lock(db_path)  # keep open: daemon.run never returns, the OS frees the lock on exit
+        if held is None:
+            print(f"tq serve already runs for {db_path} (lock {db_path}.lock)", file=sys.stderr)
+            return EXIT_INVALID
         svc = cfg.get("service", {}).get("dashboard", {})
         host, port = svc.get("host", "127.0.0.1"), svc.get("port", 7878)
-        from tq import daemon
         print(f"dashboard: http://{host}:{port}")
-        web.start(config.db_path(cfg), host, port, cfg)
-        daemon.run(config.db_path(cfg), cfg)
+        web.start(db_path, host, port, cfg)
+        daemon.run(db_path, cfg)
         return EXIT_OK
 
     db = store.connect(config.db_path(cfg))
