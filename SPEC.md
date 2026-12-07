@@ -261,7 +261,7 @@ def usage() -> Usage | None
 
 ## 8. Prompts
 
-The templates in `prompts/` are filled with the task id, the ticket ref and url, the plan sections, the notes (chronological), the worktree paths and the `tq` commands the role may use. Fixed rules in every prompt: work only in the given worktrees, commit and never push, call `tq done` at the end, write decisions with `tq note`, and send improvement ideas outside the scope with `tq add --proposed`: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader (WHY, then WHAT). The CLI rejects an agent proposal without a description line.
+The templates in `prompts/` are filled with the task id, the ticket ref and url, the plan sections, the notes (chronological), the worktree paths and the `tq` commands the role may use. Fixed rules in every run prompt (plan, implement, fix_ci, fix_review, fix_rebase): work only in the given worktrees, commit and never push, call `tq done` at the end, write decisions with `tq note`, and send improvement ideas outside the scope with `tq add --proposed`: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader (WHY, then WHAT). The CLI rejects an agent proposal without a description line. `repo_setup` is a one-off read-only ask (`claude -p` with Read, Glob, Grep) and has none of these rules.
 
 - `plan`: research first (code, CLAUDE.md, ticket, linked tickets, notes), then ask only unresolved questions. `full` uses the grill-me approach. Produce the plan file in the format of §5 and run `tq plan submit` until it is valid. Sizing rule: 1–2 hours per task, otherwise subtasks.
 - `implement`: implement the plan sections of this task in all worktrees, TDD, and run the checks before `tq done`.
