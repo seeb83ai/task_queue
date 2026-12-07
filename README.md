@@ -68,15 +68,35 @@ Enforced by tq:
   (`~/.ssh`, `~/.config/gh`, `~/.claude`, ...), the tq config dir and the DB are hidden. The network stays open.
   Add paths with `workflow.check_hide`.
 
+Enforced by Claude Code when `agents.claude_settings.sandbox.enabled` (needs `bwrap` and `socat`; tq refuses to
+start sessions without them):
+- Agent Bash commands run in bubblewrap. Writes only in the session folder, `/tmp`, the DB folder and the
+  repos' `.git` (not `.git/hooks`, `.git/config`).
+- No network except `network.allowedDomains`.
+- `~/.ssh`, `~/.config/gh`, `~/.config/tq/env` and `~/.claude/.credentials.json` are hidden.
+- No unsandboxed fallback (`failIfUnavailable`, `allowUnsandboxedCommands: false`).
+- Ceiling: the DB folder includes other tasks' worktrees, refs in the repo `.git` are writable, and the
+  Read/Edit/WebFetch tools are not in bwrap.
+
+Enforced by Claude Code when `agents.claude_settings.sandbox.enabled` (Linux: `apt install bubblewrap socat`):
+- Agent Bash commands run in bubblewrap: writes only in the session folder, `/tmp`, tq's DB folder and the repos' `.git`.
+- No network except `allowedDomains`.
+- `~/.ssh`, `~/.config/gh`, `~/.config/tq/env` and Claude's credentials are hidden. `.git/hooks` and `.git/config` are read-only.
+- Sessions refuse to start without bwrap and socat (no fail-open).
+
 Not enforced:
 - The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.
 - In `auto` mode, the classifier can approve any unlisted command, including test runners that run repo code.
 - `claude --bg` sessions run with the background service's environment and your `gh` login, not the cleaned one.
 - Agents can read `~/.config/tq/env` and `~/.ssh` through Bash. The `Read(...)` denies cover only the Read tool.
-- tq does not verify `agents.sandbox: true`.
+- tq does not verify `agents.sandbox: true`. Recommended: turn on the Claude sandbox (bwrap + socat), or run tq as
+  a separate user or in a container.
 
-Recommendation: for repositories you care about, run tq as a separate user or in a container without your keys,
-then set `agents.sandbox: true`.
+Ceiling of the Claude sandbox: the DB folder includes other tasks' worktrees, refs in the repo `.git` are
+writable, and the Read/Edit/WebFetch tools are not in bwrap.
+
+Recommendation: for repositories you care about, turn on the Claude sandbox (bwrap + socat), or run tq as a
+separate user or in a container without your keys and set `agents.sandbox: true`.
 
 **Untrusted input.** Only text from trusted authors reaches agents as instructions: your token's user plus the
 instance's `trusted_authors`. A PR comment from someone else does not start a fix run, a ticket comment from

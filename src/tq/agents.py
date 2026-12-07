@@ -1,9 +1,13 @@
 """The only module that knows the `claude` CLI. Formats: SPEC.md, "Claude Code CLI facts"."""
+import copy
 import json
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
+from tq import config as tqconfig
 from tq.config import clean_env
 
 KEEP = ("ANTHROPIC_", "CLAUDE_")
@@ -14,7 +18,7 @@ class AgentError(RuntimeError):
     pass
 
 
-def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
+def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, settings=None):
     a = cfg.get("agents", {})
     argv = ["claude", "--bg", "--model", model, "--effort", effort,
             "--permission-mode", a.get("permission_mode", "auto")]
@@ -26,8 +30,30 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
         argv += ["--disallowed-tools", ",".join(a["disallowed_tools"])]
     for d in add_dirs:
         argv += ["--add-dir", str(d)]
+    if settings:
+        argv += ["--settings", json.dumps(settings)]
     # -n takes exactly one value, so the prompt after it cannot be swallowed by a variadic flag
     return argv + ["-n", name, prompt]
+
+
+def settings(cfg, db):
+    """agents.claude_settings, plus tq's additions when Claude's sandbox is on (SPEC.md, "Claude sandbox")."""
+    s = copy.deepcopy((cfg.get("agents") or {}).get("claude_settings") or {})
+    sb = s.get("sandbox") or {}
+    if not sb.get("enabled"):
+        return s
+    sb["failIfUnavailable"], sb["allowUnsandboxedCommands"] = True, False
+    fs = sb.setdefault("filesystem", {})
+    home = Path("~").expanduser()
+    # ponytail: <repo>/.git assumes a normal clone; use `git rev-parse --git-common-dir` if a bare or linked repo is configured
+    gits = [r["path"] / ".git" for r in tqconfig.repos(cfg).values() if (r["path"] / ".git").exists()]
+    hooks = [p for g in gits for p in (g / "hooks", g / "config") if p.exists()]
+    for key, add in (("allowWrite", [Path(db).parent, *gits]), ("denyWrite", hooks),
+                     ("denyRead", [home / ".ssh", home / ".config/gh", home / ".claude/.credentials.json",
+                                   tqconfig.path().parent / "env"])):
+        fs[key] = [*fs.get(key, []), *map(str, add)]
+    s["sandbox"] = sb
+    return s
 
 
 def environment(cfg, *, db, config):
@@ -56,6 +82,12 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
     Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
     agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
+    st = settings(cfg, db)
+    if (st.get("sandbox") or {}).get("enabled") and sys.platform == "linux":
+        missing = [b for b in ("bwrap", "socat") if not shutil.which(b)]
+        if missing:
+            raise AgentError(f"agents.claude_settings.sandbox needs bwrap and socat on PATH (missing: {', '.join(missing)}); "
+                             "apt install bubblewrap socat")
     if kw.get("resume"):   # a failed stop leaves the old session running: never start a second agent in its worktree
         p = subprocess.run(["claude", "stop", kw["resume"]], capture_output=True, text=True)
         if p.returncode != 0:
@@ -64,7 +96,7 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
         f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
         f.write_text(kw["prompt"])
         kw["prompt"] = f"Read {f} and follow the instructions in it."
-    p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, db=db, config=config),
+    p = subprocess.run(command(cfg, settings=st, **kw), cwd=cwd, env=environment(cfg, db=db, config=config),
                        capture_output=True, text=True)
     return parse_id(p.stdout + p.stderr)
 

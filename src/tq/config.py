@@ -40,7 +40,7 @@ class ConfigError(ValueError):
 
 
 # ponytail: prefix list, not a shell parser. It catches the obvious entries in an old or hand-written
-# allowlist; the real boundary is agents.sandbox (an isolated tq and Claude background service).
+# allowlist; the real boundary is agents.claude_settings.sandbox (Claude's bwrap) or agents.sandbox (an isolated tq and Claude background service).
 RUNS_CODE = {"uv", "npm", "npx", "pnpm", "yarn", "make", "pytest", "python", "node", "bash", "sh"}
 RUNS_CODE_PREFIX = ("git rebase", "git config", "git -c", "git --git-dir", "git --exec-path")
 SAFE_PREFIX = ("git rebase --continue", "git rebase --abort")
@@ -66,12 +66,13 @@ def unsafe(entry):
 def validate(cfg):
     """Without agents.sandbox, refuse allowlist entries that run code. Lists every bad entry at once."""
     agents = cfg.get("agents") or {}
-    if agents.get("sandbox"):
+    if agents.get("sandbox") or ((agents.get("claude_settings") or {}).get("sandbox") or {}).get("enabled"):
         return
     bad = [e for e in agents.get("allowed_tools") or [] if unsafe(str(e))]
     if bad:
         raise ConfigError("\n".join([f'agents.allowed_tools: "{e}" runs repository code as you.' for e in bad] + [
-            "Remove these entries, or set agents.sandbox: true after you isolate tq (see README, Security notes)."]))
+            "Remove these entries, or turn on agents.claude_settings.sandbox (needs bwrap and socat), "
+            "or set agents.sandbox: true after you isolate tq (see README, Security notes)."]))
 
 
 def db_path(cfg):
