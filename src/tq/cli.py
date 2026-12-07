@@ -88,6 +88,11 @@ def main(argv=None):
         return install_service()
     if args.cmd == "serve":
         from tq import daemon, web
+        from tq.steps import implement
+        if reason := implement.probe_sandbox(cfg):
+            print(f"repo checks need bubblewrap: {reason}. Install bubblewrap or set workflow.check_sandbox: false "
+                  "(only when tq already runs isolated)", file=sys.stderr)
+            return EXIT_INVALID
         db_path = config.db_path(cfg)
         held = daemon.lock(db_path)  # keep open: daemon.run never returns, the OS frees the lock on exit
         if held is None:

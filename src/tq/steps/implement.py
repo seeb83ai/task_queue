@@ -2,8 +2,10 @@
 import contextlib
 import os
 import re
+import shutil
 import signal
 import subprocess
+from pathlib import Path
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
@@ -55,24 +57,57 @@ def start(db, cfg, task, run_id):
                       worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
 
 
+HIDE = ("~/.ssh", "~/.gnupg", "~/.netrc", "~/.git-credentials", "~/.config/git/credentials", "~/.config/gh",
+        "~/.config/glab-cli", "~/.claude", "~/.claude.json", "~/.docker", "~/.aws", "~/.kube", "~/.config/gcloud",
+        "~/.pypirc")
+BWRAP = ["bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"]
+
+
+def sandbox(cfg, binds):
+    """bwrap argv prefix that hides credentials from a check; binds = paths the check must still read and write."""
+    db = config.db_path(cfg)
+    hidden = [*HIDE, config.path().parent, db, f"{db}-wal", f"{db}-shm", "/tmp", os.environ.get("XDG_RUNTIME_DIR"),
+              *cfg.get("workflow", {}).get("check_hide", [])]
+    argv = BWRAP + ["--die-with-parent"]
+    for h in filter(None, hidden):
+        h = Path(h).expanduser()
+        if h.exists():   # a missing mount target would be created in the real home
+            argv += ["--tmpfs", str(h)] if h.is_dir() else ["--ro-bind", "/dev/null", str(h)]
+    for b in binds:
+        argv += ["--bind", str(b), str(b)]
+    return argv
+
+
+def probe_sandbox(cfg):
+    """None if checks can run (or need no sandbox), else why bwrap does not work."""
+    if not cfg.get("workflow", {}).get("check_sandbox", True) or not any(r.get("checks") for r in config.repos(cfg).values()):
+        return None
+    if not shutil.which("bwrap"):
+        return "bwrap not found"
+    r = subprocess.run(BWRAP + ["true"], capture_output=True, text=True)
+    return None if r.returncode == 0 else (r.stderr.strip() or f"bwrap exit {r.returncode}")[:300]
+
+
 def run_checks(cfg, task, prs):
     """Returns None if green, else the failure text (shortened)."""
     repos = config.repos(cfg)
     timeout = cfg.get("workflow", {}).get("check_timeout", 600)
     env = config.clean_env(cfg)
+    on = cfg.get("workflow", {}).get("check_sandbox", True)
     for repo_name, path in worktrees(cfg, task, prs)[1].items():
         base = f"origin/{repos[repo_name].get('default_branch', 'main')}"
         if git.commits_ahead(path, base) == 0:
             return f"{repo_name}: no commits on the branch; commit your work"
         for cmd in repos[repo_name].get("checks", []):
-            p = subprocess.Popen(cmd, shell=True, cwd=path, env=env, stdin=subprocess.DEVNULL,
+            argv = (sandbox(cfg, [path, repos[repo_name]["path"]]) + ["--chdir", str(path)] if on else []) + ["sh", "-c", cmd]
+            p = subprocess.Popen(argv, cwd=path, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
             try:
                 out, _ = p.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(ProcessLookupError):   # group may already be gone
                     os.killpg(p.pid, signal.SIGKILL)
-                out, _ = p.communicate()   # ponytail: hangs if a grandchild left the group via setsid; add a timeout then
+                out, _ = p.communicate()   # with check_sandbox off, a grandchild that left the group via setsid can still hang this
                 tail = "\n".join(out.splitlines()[-TAIL:])
                 return f"{repo_name}: `{cmd}` timed out after {timeout}s:\n{tail}"
             if p.returncode:

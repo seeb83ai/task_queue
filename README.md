@@ -17,7 +17,8 @@ How it works: `CONCEPT.md` (behaviour) and `SPEC.md` (contracts, including the m
 
 ## Requirements
 
-- Linux or WSL2 (macOS should work but is untested), Python 3.12+, [uv](https://docs.astral.sh/uv/), git
+- Linux or WSL2 (macOS should work but is untested), Python 3.12+, [uv](https://docs.astral.sh/uv/), git,
+  [bubblewrap](https://github.com/containers/bubblewrap) (`tq serve` refuses to start without it when a repo has checks)
 - Claude Code 2.1.x with a Claude subscription (Pro or Max), logged in
 - A token for each code host or tracker: `GITHUB_TOKEN`, `GITLAB_TOKEN` or `JIRA_TOKEN` (for GitHub: `export GITHUB_TOKEN=$(gh auth token)`)
 
@@ -63,6 +64,9 @@ Enforced by tq:
 - The service runs git with repo hooks, fsmonitor and `ext::` remotes off, ignores the system gitconfig,
   and refuses to fetch or push when repo-level config sets an SSH command, askpass, git proxy,
   credential helper or upload/receive-pack. The user's own repo hooks do not run for tq's fetch, push and rebase.
+- Checks run in bubblewrap with a private `/proc`, `/tmp` and `$XDG_RUNTIME_DIR`. The listed credential paths
+  (`~/.ssh`, `~/.config/gh`, `~/.claude`, ...), the tq config dir and the DB are hidden. The network stays open.
+  Add paths with `workflow.check_hide`.
 
 Not enforced:
 - The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.
@@ -70,7 +74,6 @@ Not enforced:
 - `claude --bg` sessions run with the background service's environment and your `gh` login, not the cleaned one.
 - Agents can read `~/.config/tq/env` and `~/.ssh` through Bash. The `Read(...)` denies cover only the Read tool.
 - tq does not verify `agents.sandbox: true`.
-- tq's own `run_checks` runs the configured checks in the agent's worktree with the service environment.
 
 Recommendation: for repositories you care about, run tq as a separate user or in a container without your keys,
 then set `agents.sandbox: true`.
