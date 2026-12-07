@@ -150,7 +150,6 @@ def test_settings_json_goes_before_name_and_prompt_stays_last():
 
 
 def _sandbox_cfg(tmp_path, monkeypatch):
-    from pathlib import Path
     repo = tmp_path / "repo"
     (repo / ".git" / "hooks").mkdir(parents=True)
     (repo / ".git" / "config").write_text("")
