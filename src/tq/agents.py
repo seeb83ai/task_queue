@@ -30,10 +30,10 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
     return argv + ["-n", name, prompt]
 
 
-def environment(cfg, *, run_id, db, config):
+def environment(cfg, *, db, config):
     # Cleans only the launcher process: `claude --bg` sessions get the background service's environment
     # (SPEC.md, "Environment of background sessions").
-    return clean_env(cfg, keep=KEEP) | {"TQ_RUN_ID": str(run_id), "TQ_DB": str(db), "TQ_CONFIG": str(config)}
+    return clean_env(cfg, keep=KEEP) | {"TQ_DB": str(db), "TQ_CONFIG": str(config)}
 
 
 def parse_id(output):
@@ -54,18 +54,15 @@ def map_status(entry):
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
-    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id.
-    claude --bg runs the session in Claude's background service, which does not inherit our
-    environment, so the run id also goes into .tq-run in the session folder."""
-    # ponytail: one run file per session folder; two parallel PR fixes of one multi-repo task share it
-    (Path(cwd) / ".tq-run").write_text(str(run_id))
+    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
+    agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
     if kw.get("resume"):
         stop(kw["resume"])
     if len(kw["prompt"].encode()) > MAX_ARG:   # per run: two parallel PR fixes can share one folder
         f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
         f.write_text(kw["prompt"])
         kw["prompt"] = f"Read {f} and follow the instructions in it."
-    p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, run_id=run_id, db=db, config=config),
+    p = subprocess.run(command(cfg, **kw), cwd=cwd, env=environment(cfg, db=db, config=config),
                        capture_output=True, text=True)
     return parse_id(p.stdout + p.stderr)
 
@@ -112,7 +109,7 @@ def ask(cfg, *, cwd, prompt, schema, model, effort):
     """One non-interactive, read-only answer with structured output (`claude -p --json-schema`)."""
     argv = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json",
             "--allowed-tools", "Read,Glob,Grep", "--json-schema", json.dumps(schema), prompt]
-    p = subprocess.run(argv, cwd=cwd, env=environment(cfg, run_id=0, db="", config=""), capture_output=True, text=True)
+    p = subprocess.run(argv, cwd=cwd, env=environment(cfg, db="", config=""), capture_output=True, text=True)
     try:
         out = json.loads(p.stdout)
     except json.JSONDecodeError as e:

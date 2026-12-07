@@ -11,9 +11,16 @@ def no_real_usage(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_agent_context(tmp_path, monkeypatch):
-    """pytest may run inside a tq session folder (.tq-run): never let that make tests agent-side."""
+    """pytest may run inside a tq agent session (CLAUDE_CODE_SESSION_ID): never let that make tests agent-side."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("TQ_RUN_ID", raising=False)
     monkeypatch.chdir(tmp_path)
+
+
+def as_agent(monkeypatch, db, run_id, sid="aaaaaaaa"):
+    """Make the test an agent shell of run `run_id`: the run gets short session id `sid`."""
+    db.execute("UPDATE runs SET session_id=? WHERE id=?", (sid, run_id))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", f"{sid}-0000-4000-8000-000000000000")
 
 
 @pytest.fixture

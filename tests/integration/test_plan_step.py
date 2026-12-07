@@ -33,7 +33,7 @@ def test_plan_run_submits_plan(env, cfg, repo, fake_claude):
 
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
     assert call["argv"][-2] == "tq#1 plan · Rate limiting"
-    assert call["env"]["TQ_RUN_ID"] == str(run["id"])
+    assert "TQ_RUN_ID" not in call["env"]   # agents find their run by CLAUDE_CODE_SESSION_ID
     wt = env / "wt" / f"plan-{tid}" / "api"
     assert call["cwd"] == str(wt.parent)
     assert sh("rev-parse", "HEAD", cwd=wt) == sh("rev-parse", "origin/main", cwd=repo)
@@ -166,13 +166,24 @@ def test_auto_approve_repo_off_beats_global(env, cfg, fake_claude):
     assert store.get_task(db, tid)["state"] == "planned"
 
 
-def test_session_folder_names_the_run(env, cfg, fake_claude):
+def test_session_folder_has_no_run_file(env, cfg, fake_claude):
+    """Two runs can share one session folder: a run file there would name only one of them."""
+    db = store.connect(env / "tq.db")
+    store.add_task(db, title="t", source="user", state="new")
+    fake_claude.behave("sleep 5")
+    plan_step.tick(db, cfg)
+    assert not (env / "wt" / "plan-1" / ".tq-run").exists()
+
+
+def test_resume_stores_the_new_session_id(env, cfg, fake_claude):
+    """claude --bg --resume starts a new session; the run must follow it, or the agent's tq calls find no run."""
     db = store.connect(env / "tq.db")
     store.add_task(db, title="t", source="user", state="new")
     fake_claude.behave("sleep 5")
     plan_step.tick(db, cfg)
     [run] = store.list_table(db, "runs")
-    assert (env / "wt" / "plan-1" / ".tq-run").read_text() == str(run["id"])
+    new = plan_step.resume(db, cfg, run, "the ticket changed")
+    assert new != run["session_id"] and store.get_run(db, run["id"])["session_id"] == new
 
 
 def test_plan_session_stopped_while_implementation_runs(env, repo, cfg, fake_claude):

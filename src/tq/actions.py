@@ -25,8 +25,8 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
     if not text:
         raise Invalid("input is empty")
     if source is None:
-        run_id = run_id_here()
-        source = f"agent:{run_id}" if run_id else "user"
+        run = run_here(db)
+        source = f"agent:{run['id']}" if run else "user"
     state = "proposed" if proposed else "new"
     plan_mode = plan_mode or (cfg or {}).get("workflow", {}).get("plan_mode", "light")
     if "\n" not in text and (found := platforms.resolve(cfg or {}, text)):
@@ -93,24 +93,21 @@ def link(db, cfg, task, t):
                 store.update_task(db, task["id"], error=f"tracker event blocked: {e}"[:500])
 
 
-RUN_FILE = ".tq-run"
-
-
-def run_id_here():
-    """TQ_RUN_ID, else .tq-run in the current folder or a parent (the agent's session folder)."""
-    if os.environ.get("TQ_RUN_ID"):
-        return int(os.environ["TQ_RUN_ID"])
-    from pathlib import Path
-    for d in [Path.cwd(), *Path.cwd().parents]:
-        if (d / RUN_FILE).is_file():
-            return int((d / RUN_FILE).read_text().strip())
-    return 0
+def run_here(db):
+    """The run of this agent shell, else None. Every Claude Code shell has CLAUDE_CODE_SESSION_ID; its first
+    8 characters are the short id tq stores in runs.session_id. The newest run wins, in case a fix run that
+    resumes the implement session shares its id."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8]
+    if not sid:
+        return None
+    return db.execute("SELECT * FROM runs WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
 
 
 def current_run(db):
-    run = store.get_run(db, run_id_here())
+    run = run_here(db)
     if not run:
-        raise Invalid("TQ_RUN_ID does not name a run; agent commands only work inside a tq session")
+        raise Invalid("not in a tq session: CLAUDE_CODE_SESSION_ID matches no run; "
+                      "agent commands only work inside a tq session")
     return run
 
 

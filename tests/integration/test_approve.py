@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from conftest import as_agent
 from tq import actions, store
 
 PLAN = """---
@@ -76,7 +77,7 @@ def test_replan_stores_reason(setup):
 def test_note_from_agent(setup, monkeypatch):
     db, cfg, tid = setup
     run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
-    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    as_agent(monkeypatch, db, run)
     actions.note(db, "chose token bucket")
     [n] = actions.details(db, tid)["notes"]
     assert (n["text"], n["run_id"]) == ("chose token bucket", run)
