@@ -56,7 +56,8 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const button = (action, id) => `<button data-action="${action}" data-id="${id}">${action}</button>`;
+const pending = new Set();  // task ids with an action in flight
+const button = (action, id) => `<button data-action="${action}" data-id="${id}"${pending.has(String(id)) ? " disabled" : ""}>${action}</button>`;
 let current = null;   // last /api/state
 let openTask = null;  // id shown in the detail panel
 
@@ -143,8 +144,21 @@ async function act(id, action, body = {}) {
     if (body.reason === null) return;
   }
   if (action === "cancel" && !confirm(`Cancel task #${id}? Running agents are stopped.`)) return;
-  const res = await post(`/api/tasks/${id}/${action}`, body);
-  if (!res.ok) alert((await res.json()).error);
+  id = String(id);
+  pending.add(id);
+  const buttons = document.querySelectorAll(`button[data-action][data-id="${id}"]`);
+  buttons.forEach(b => { b.disabled = true; });
+  let failed = true;
+  try {
+    const res = await post(`/api/tasks/${id}/${action}`, body);
+    failed = !res.ok;
+    if (failed) alert((await res.json()).error);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    pending.delete(id);
+    if (failed) buttons.forEach(b => { b.disabled = false; });
+  }
 }
 
 export async function init() {

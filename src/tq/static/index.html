@@ -40,10 +40,11 @@
 
   button, select { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card);
                    color: var(--text); cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); }
-  button:hover, select:hover { background: var(--panel); }
+  button:not(:disabled):hover, select:hover { background: var(--panel); }
+  button:disabled { opacity: .55; cursor: progress; }
   button[data-action] { text-transform: capitalize; }
   button[data-action="accept"], button[data-action="approve"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button[data-action="accept"]:hover, button[data-action="approve"]:hover { filter: brightness(1.08); }
+  button[data-action="accept"]:not(:disabled):hover, button[data-action="approve"]:not(:disabled):hover { filter: brightness(1.08); }
   button[data-action="cancel"], button[data-action="reject"] { color: var(--red); }
   :is(button, select, a, input, .card):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
