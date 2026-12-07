@@ -4,7 +4,7 @@ import pytest
 from tq import actions, agents, git, store
 from tq.platforms.fake import Fake
 from tq.platforms.files import Files
-from tq.steps import merge, sync, watch
+from tq.steps import implement, merge, plan, sync, watch
 
 from conftest import git as sh
 
@@ -227,3 +227,58 @@ def test_removed_repo_does_not_stop_other_merges(merges):
     merge.tick(db, cfg)
     assert "gone" in store.get_task(db, t1)["attention"]
     assert store.get_task(db, t2)["state"] == "done"
+
+
+def implementing(env, cfg, n=2):
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake")}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api", "checks": ["test -f ok.txt"]}
+    cfg["models"]["implement"] = {"model": "sonnet", "effort": "medium"}
+    db = store.connect(env / "tq.db")
+    tids = []
+    for i in range(n):
+        tid = store.add_task(db, title=f"Task {i}", source="user", state="planned",
+                             plan_md="---\nprs:\n  - {key: api, repo: api}\n---\n## Spec\nS\n## PR api\nP\n")
+        actions.act(db, cfg, tid, "approve")
+        tids.append(tid)
+    return db, tids
+
+
+def test_implement_failing_session_status_does_not_stop_other_runs(env, cfg, fake_claude, monkeypatch):
+    db, (t1, t2) = implementing(env, cfg)
+    runs = []
+    for t in (t1, t2):
+        store.transition(db, t, "implementing")
+        runs.append(db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', ?, 'x', 'running')",
+                               (t, f"s{t}")).lastrowid)
+    fake_claude.add("other")                                     # a non-empty list; the sessions are not in it
+    store.update_run(db, runs[1], misses=4)                      # the 5th miss fails the run
+    fail_on(monkeypatch, agents, "status", lambda sid, sessions: sid == f"s{t1}")
+    implement.tick(db, cfg)
+    result = {r["id"]: r["result"] for r in store.list_table(db, "runs")}
+    assert result[runs[0]] == "running" and result[runs[1]] == "failed"
+    assert "session" in store.get_task(db, t1)["error"]
+
+
+def test_implement_failing_finish_does_not_stop_other_runs(env, cfg, fake_claude, monkeypatch):
+    db, (t1, t2) = implementing(env, cfg)
+    fake_claude.behave('cd api && echo ok > ok.txt && git add ok.txt && git commit -qm ok && tq done')
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    fail_on(monkeypatch, implement, "run_checks", lambda cfg, task, prs: task["id"] == t1)
+    implement.tick(db, cfg)
+    assert store.get_task(db, t1)["state"] == "implementing" and store.get_task(db, t2)["state"] == "in_review"
+    assert "finish" in store.get_task(db, t1)["error"]
+
+
+def test_plan_failing_cleanup_does_not_stop_tick(env, cfg, repo, fake_claude, monkeypatch):
+    db = store.connect(env / "tq.db")
+    t1 = store.add_task(db, title="One", source="user", state="new")
+    fake_claude.behave("sleep 0")
+    plan.tick(db, cfg)
+    fake_claude.wait_idle()
+    db.execute("UPDATE runs SET result='done'")
+    t2 = store.add_task(db, title="Two", source="user", state="new")
+    fail_on(monkeypatch, git, "remove", lambda repo, wt: True)
+    plan.tick(db, cfg)
+    assert store.get_task(db, t2)["state"] == "planning"
+    assert "plan-cleanup" in store.get_task(db, t1)["error"]
