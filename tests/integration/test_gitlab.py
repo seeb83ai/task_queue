@@ -84,10 +84,10 @@ def test_open_mr_and_mark_ready(gl):
 
 
 def mr_routes(m, *, state="opened", draft=False, pipeline="success", merge_status="mergeable", conflicts=False,
-              approvals=0, discussions=()):
+              approvals=0, discussions=(), pipeline_sha="abc"):
     m.get(f"/projects/{P}/merge_requests/3").respond(json={
-        "state": state, "draft": draft, "detailed_merge_status": merge_status, "has_conflicts": conflicts,
-        "head_pipeline": {"id": 99, "status": pipeline} if pipeline else None})
+        "state": state, "draft": draft, "detailed_merge_status": merge_status, "has_conflicts": conflicts, "sha": "abc",
+        "head_pipeline": {"id": 99, "status": pipeline, "sha": pipeline_sha} if pipeline else None})
     m.get(f"/projects/{P}/merge_requests/3/approvals").respond(json={"approved_by": [{}] * approvals})
     m.get(f"/projects/{P}/merge_requests/3/discussions").respond(json=list(discussions))
 
@@ -98,6 +98,13 @@ def test_status_ci(gl, pipeline, ci):
     g, m = gl
     mr_routes(m, pipeline=pipeline)
     assert g.status("group/api", 3, None).ci == ci
+
+
+def test_status_sha_and_old_pipeline_is_none(gl):
+    g, m = gl
+    mr_routes(m, pipeline="success", pipeline_sha="old")
+    s = g.status("group/api", 3, None)
+    assert (s.sha, s.ci) == ("abc", "none")       # no pipeline for this commit yet: grace timer, then needs_user
 
 
 def test_status_details(gl):
@@ -126,11 +133,11 @@ def test_ci_log_reply_merge(gl):
     assert g.reply("group/api", 3, "d:d2:2", "done") == "d:d2:8"
     assert json.loads(rp.calls[0].request.content) == {"body": "done"}
     mg = m.put(f"/projects/{P}/merge_requests/3/merge").respond(json={})
-    g.merge("group/api", 3, "squash", native=True)
-    g.merge("group/api", 3, "merge", native=False)
-    assert json.loads(mg.calls[0].request.content) == {"squash": True, "auto_merge": True,
+    g.merge("group/api", 3, "squash", native=True, sha="abc")
+    g.merge("group/api", 3, "merge", native=False, sha="abc")
+    assert json.loads(mg.calls[0].request.content) == {"squash": True, "sha": "abc", "auto_merge": True,
                                                        "merge_when_pipeline_succeeds": True}
-    assert json.loads(mg.calls[1].request.content) == {"squash": False}
+    assert json.loads(mg.calls[1].request.content) == {"squash": False, "sha": "abc"}
 
 
 @pytest.mark.parametrize("cid", ["d:../../x:1", "d:d2:2/../x", "d:D2:2", "r:5"])

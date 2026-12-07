@@ -1,5 +1,7 @@
 """Step 4: poll tracked PRs; mark ready, start fix agents, track mergeability. Only PRs from the prs table."""
+import dataclasses
 import json
+from datetime import datetime
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
@@ -59,7 +61,7 @@ def finish_fix(db, cfg, run):
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
         agents.stop(run["session_id"], cfg)
         return
-    git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase")
+    store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase"))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"], cfg)
 
@@ -70,19 +72,33 @@ def poll(db, cfg, pr):
     vcs = platforms.get(cfg, repo["instance"])
     project = repo.get("project", pr["repo"])
     st = vcs.status(project, pr["number"], pr["last_seen_comment"])
-    db.execute("UPDATE prs SET ci=?, review=? WHERE id=?",
-               (st.ci, f"{st.approvals} approvals, {st.open_threads} open threads", pr["id"]))
+    db.execute("UPDATE prs SET review=? WHERE id=?", (f"{st.approvals} approvals, {st.open_threads} open threads", pr["id"]))
     if st.state in ("merged", "closed"):
         db.execute("UPDATE prs SET state=? WHERE id=?", (st.state, pr["id"]))
         if st.state == "closed" and not db.execute("SELECT 1 FROM prs WHERE task_id=? AND state!='closed'",
                                                    (pr["task_id"],)).fetchone():
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']} was closed by hand; retry or cancel")
         return
+    if st.sha is not None and st.sha != pr["head_sha"]:   # a push by a human, or an old row: decide next round
+        store.new_head(db, pr["id"], st.sha)
+        db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
+        return
+    if pr["head_sha_at"] is None:                       # starts the no-CI grace timer
+        pr["head_sha_at"] = store.now()
+        db.execute("UPDATE prs SET head_sha_at=? WHERE id=?", (pr["head_sha_at"], pr["id"]))
+    st = dataclasses.replace(st, ci=effective_ci(st.ci, pr, cfg))
+    db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
     if st.behind or st.conflict:
         rebase(db, cfg, pr, repo, max_rounds)
+        return
+    if st.ci == "none":
+        grace = cfg.get("workflow", {}).get("ci_none_grace_s", 600)
+        store.update_task(db, pr["task_id"],
+                          attention=f"PR {pr['url']}: no CI on {(pr['head_sha'] or '?')[:8]} after {grace}s")
+        db.execute("UPDATE prs SET state='ready' WHERE id=? AND state='mergeable'", (pr["id"],))
         return
     if st.ci == "red":
         if pr["fix_rounds"] >= max_rounds:
@@ -107,13 +123,26 @@ def poll(db, cfg, pr):
         db.execute("UPDATE prs SET last_seen_comment=? WHERE id=?", (max(c.created_at for c in fresh), pr["id"]))
     if comments:
         return
-    if st.ci in ("green", "none") and st.draft:
+    if st.ci == "green" and st.draft:
         vcs.mark_ready(project, pr["number"])
         db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))
         return
-    mergeable = (st.ci in ("green", "none") and not st.draft and st.approvals >= inst.get("required_approvals", 1)
-                 and not st.changes_requested and st.open_threads == 0)
-    db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable else "ready", pr["id"]))
+    db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable(st, inst) else "ready", pr["id"]))
+
+
+def effective_ci(ci, pr, cfg):
+    """No CI status on a fresh head is pending: GitHub shows no check-runs for a while after a push."""
+    grace = cfg.get("workflow", {}).get("ci_none_grace_s", 600)
+    age = datetime.fromisoformat(store.now()) - datetime.fromisoformat(pr["head_sha_at"])
+    if ci == "none" and age.total_seconds() < grace:
+        return "pending"
+    return ci
+
+
+def mergeable(st, inst):
+    return (st.state == "open" and st.ci == "green" and not st.draft and not st.behind and not st.conflict
+            and st.approvals >= inst.get("required_approvals", 1) and not st.changes_requested
+            and st.open_threads == 0)
 
 
 def rebase(db, cfg, pr, repo, max_rounds):
@@ -121,7 +150,7 @@ def rebase(db, cfg, pr, repo, max_rounds):
     wt = worktree(cfg, pr)
     conflicts = git.rebase(repo["path"], wt, f"origin/{repo.get('default_branch', 'main')}")
     if not conflicts:
-        git.push(repo["path"], wt, pr["branch"], force=True)
+        store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=True))
     elif pr["fix_rounds"] >= max_rounds:
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, rebase conflict")
     elif free_review_slots(db, cfg) > 0:

@@ -114,8 +114,11 @@ class GitLab:
 
     def status(self, project, iid, since):
         mr = self._get(self._mr(project, iid))
-        pipeline = (mr.get("head_pipeline") or {}).get("status")
+        head = mr.get("head_pipeline") or {}
+        pipeline = head.get("status")
         ci = CI.get(pipeline) or ("pending" if pipeline in PENDING else "none")
+        if head and head.get("sha") != mr.get("sha"):
+            ci = "none"         # the pipeline belongs to an older commit: watch waits ci_none_grace_s, then needs_user
         discussions = self._get(self._mr(project, iid) + "/discussions")
         open_threads = sum(1 for d in discussions
                            if any(n.get("resolvable") and not n.get("resolved") for n in d["notes"]))
@@ -128,7 +131,8 @@ class GitLab:
             state=mr["state"].replace("opened", "open"), draft=mr["draft"], ci=ci,
             approvals=len(self._get(self._mr(project, iid) + "/approvals").get("approved_by", [])),
             open_threads=open_threads, behind=mr.get("detailed_merge_status") == "need_rebase",
-            conflict=bool(mr.get("has_conflicts")), new_comments=sorted(comments, key=lambda c: c.created_at))
+            conflict=bool(mr.get("has_conflicts")), new_comments=sorted(comments, key=lambda c: c.created_at),
+            sha=mr.get("sha"))
 
     def ci_log(self, project, iid, max_lines=200):
         p = quote(project, safe="")
@@ -150,8 +154,8 @@ class GitLab:
         title = self._get(self._mr(project, iid))["title"]
         self._send("PUT", self._mr(project, iid), {"title": re.sub(r"^(Draft:|\[Draft\]|\(Draft\))\s*", "", title)})
 
-    def merge(self, project, iid, method, native):
-        body = {"squash": method == "squash"} | ({"auto_merge": True, "merge_when_pipeline_succeeds": True} if native else {})
+    def merge(self, project, iid, method, native, sha):
+        body = {"squash": method == "squash", "sha": sha} | ({"auto_merge": True, "merge_when_pipeline_succeeds": True} if native else {})
         self._send("PUT", self._mr(project, iid) + "/merge", body)
         return not native
 

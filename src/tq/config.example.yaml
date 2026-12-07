@@ -74,6 +74,7 @@ workflow:
   auto_approve_plans: false    # can be set per repo too (`auto_approve_plans:` in the repo entry); the repo value wins
   check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
+  ci_none_grace_s: 600         # no CI status on a new head after this -> needs_user
   item_retries: 5              # one failing PR/run/reply/ticket: retries with backoff, then needs_user
   pr_draft_until_ci_green: true
   branch_pattern: "tq/{key}-{slug}"

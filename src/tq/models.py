@@ -49,3 +49,4 @@ class PRStatus:
     behind: bool = False
     conflict: bool = False
     new_comments: list = field(default_factory=list)
+    sha: str | None = None  # head commit that state and ci refer to

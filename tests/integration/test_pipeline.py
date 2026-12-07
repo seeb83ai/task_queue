@@ -38,6 +38,7 @@ def test_idea_to_draft_pr(env, cfg, fake_claude):
 
 
 def test_idea_to_done_with_automerge(env, cfg, fake_claude):
+    from tq.git import run as git_run
     from tq.steps import merge, watch
     cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake"), "automerge": True, "merge_via": "service"}
     cfg["repos"][0] |= {"instance": "fake", "project": "acme/api", "checks": ["test -f ok.txt"]}
@@ -49,7 +50,9 @@ def test_idea_to_done_with_automerge(env, cfg, fake_claude):
     plan.tick(db, cfg); fake_claude.wait_idle()
     actions.act(db, cfg, tid, "approve")
     implement.tick(db, cfg); fake_claude.wait_idle(); implement.tick(db, cfg)
-    fake.set_pr(1, ci="green")
+    branch = store.list_table(db, "prs")[0]["branch"]
+    sha = git_run("rev-parse", f"origin/{branch}", cwd=cfg["repos"][0]["path"])
+    fake.set_pr(1, ci="green", sha=sha)
     watch.tick(db, cfg)                     # draft -> ready
     fake.set_pr(1, approvals=1)
     watch.tick(db, cfg)                     # ready -> mergeable

@@ -149,7 +149,8 @@ class GitHub:
             changes_requested="CHANGES_REQUESTED" in latest.values(),
             open_threads=sum(not t["isResolved"] for t in nodes),
             behind=pr.get("mergeable_state") == "behind", conflict=pr.get("mergeable_state") == "dirty",
-            new_comments=sorted((c for c in comments if not since or c.created_at >= since), key=lambda c: c.created_at))
+            new_comments=sorted((c for c in comments if not since or c.created_at >= since), key=lambda c: c.created_at),
+            sha=pr["head"]["sha"])
 
     @staticmethod
     def _comment(kind, c):
@@ -183,20 +184,21 @@ class GitHub:
         self._gql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){clientMutationId}}",
                   id=self._node(project, number))
 
-    def merge(self, project, number, method, native):
-        """True when merged now; False when GitHub merges later (native auto-merge)."""
+    def merge(self, project, number, method, native, sha):
+        """True when merged now; False when GitHub merges later (native auto-merge).
+        GitHub refuses the merge if the head is no longer sha."""
         if native:
             try:
-                self._gql("""mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(
-                    input:{pullRequestId:$id,mergeMethod:$method}){clientMutationId}}""",
-                          id=self._node(project, number), method=method.upper())
+                self._gql("""mutation($id:ID!,$method:PullRequestMergeMethod!,$sha:GitObjectID!){enablePullRequestAutoMerge(
+                    input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$sha}){clientMutationId}}""",
+                          id=self._node(project, number), method=method.upper(), sha=sha)
                 return False
             except RuntimeError as e:
                 # no branch protection / auto-merge disabled, or nothing left to wait for:
                 # tq has checked CI and approvals itself, so merge directly
                 if "not allowed" not in str(e) and "clean status" not in str(e):
                     raise
-        self._send("PUT", f"/repos/{project}/pulls/{number}/merge", {"merge_method": method})
+        self._send("PUT", f"/repos/{project}/pulls/{number}/merge", {"merge_method": method, "sha": sha})
         return True
 
 

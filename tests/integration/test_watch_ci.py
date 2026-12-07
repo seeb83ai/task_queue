@@ -27,13 +27,41 @@ def setup(env, cfg, repo):
     return db, cfg, tid, pr, fake, wt
 
 
-@pytest.mark.parametrize("ci", ["green", "none"])   # none: the repo has no CI at all
-def test_green_draft_is_marked_ready(setup, fake_claude, ci):
+def test_green_draft_is_marked_ready(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
-    fake.set_pr(1, ci=ci)
+    fake.set_pr(1, ci="green")
     watch.tick(db, cfg)
     assert store.list_table(db, "prs")[0]["state"] == "ready"
     assert fake.prs()[0]["draft"] is False
+
+
+def test_no_ci_is_pending_within_grace(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="none")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["ci"] == "pending"
+    assert fake.prs()[0]["draft"] is True                # not marked ready
+    assert store.get_task(db, tid)["attention"] is None
+
+
+def test_no_ci_after_grace_needs_user(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    cfg["workflow"]["ci_none_grace_s"] = 0
+    fake.set_pr(1, ci="none", draft=False, approvals=1)
+    watch.tick(db, cfg)
+    assert "no CI" in store.get_task(db, tid)["attention"]
+    assert store.list_table(db, "prs")[0]["state"] != "mergeable"
+
+
+def test_new_platform_sha_is_adopted_and_decided_next_round(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("UPDATE prs SET state='mergeable', head_sha='old'")
+    fake.set_pr(1, ci="green", draft=False, approvals=1, sha="new")
+    watch.tick(db, cfg)
+    row = store.list_table(db, "prs")[0]
+    assert (row["head_sha"], row["state"], row["ci"]) == ("new", "ready", "green")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] == "mergeable"
 
 
 def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
@@ -54,7 +82,9 @@ def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
     watch.tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
     assert sh("log", "-1", "--format=%s", f"origin/{BRANCH}", cwd=repo) == "fix"
-    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1
+    row = store.list_table(db, "prs")[0]
+    assert row["fix_rounds"] == 1
+    assert row["head_sha"] == sh("rev-parse", f"origin/{BRANCH}", cwd=repo)
     assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
 
 
@@ -193,3 +223,16 @@ def test_cancel_stops_watching(setup, fake_claude):
     assert not store.list_table(db, "runs")
     assert store.list_table(db, "prs")[0]["state"] == "closed"
     assert fake.prs()[0].get("state") != "closed" and not fake.prs()[0].get("closed")
+
+
+def test_fix_push_demotes_mergeable(setup, fake_claude, repo):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave(COMMIT_FIX)
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    db.execute("UPDATE prs SET state='mergeable'")
+    watch.runs_tick(db, cfg)
+    sh("fetch", "-q", cwd=repo)
+    row = store.list_table(db, "prs")[0]
+    assert (row["state"], row["head_sha"]) == ("ready", sh("rev-parse", f"origin/{BRANCH}", cwd=repo))

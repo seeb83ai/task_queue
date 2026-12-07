@@ -105,6 +105,8 @@ MIGRATIONS = [
     """,
     "ALTER TABLE runs ADD COLUMN comment_ids TEXT;",
     "ALTER TABLE tasks ADD COLUMN reassigned_to TEXT;",
+    "ALTER TABLE prs ADD COLUMN head_sha TEXT;",
+    "ALTER TABLE prs ADD COLUMN head_sha_at TEXT;",
 ]
 
 
@@ -114,6 +116,12 @@ class InvalidTransition(ValueError):
 
 def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def new_head(db, pr_id, sha):
+    """A new commit is the PR head: its CI and mergeability are unknown."""
+    db.execute("""UPDATE prs SET head_sha=?, head_sha_at=?, ci=NULL,
+                  state=CASE WHEN state='mergeable' THEN 'ready' ELSE state END WHERE id=?""", (sha, now(), pr_id))
 
 
 def connect(path):

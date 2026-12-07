@@ -28,9 +28,13 @@ def merge_ready(db, cfg):
             siblings = dict(db.execute("SELECT key, state FROM prs WHERE task_id=?", (pr["task_id"],)).fetchall())
             if any(siblings.get(k) != "merged" for k in json.loads(pr["depends_on"])):
                 continue
+            vcs, project = platforms.get(cfg, repo["instance"]), repo.get("project", pr["repo"])
+            st = vcs.status(project, pr["number"], pr["last_seen_comment"])   # prs.state can be a poll old
+            if not pr["head_sha"] or st.sha != pr["head_sha"] or not watch.mergeable(st, cfg["instances"][repo["instance"]]):
+                db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))   # poll decides again
+                continue
             native = setting(cfg, repo, "merge_via", "native") == "native"
-            merged = platforms.get(cfg, repo["instance"]).merge(repo.get("project", pr["repo"]), pr["number"],
-                                                                setting(cfg, repo, "merge_method", "squash"), native)
+            merged = vcs.merge(project, pr["number"], setting(cfg, repo, "merge_method", "squash"), native, st.sha)
         except httpx.HTTPStatusError as e:
             if e.response.status_code not in (405, 409):
                 store.update_task(db, pr["task_id"], attention=f"merge of {pr['url']} failed: {e}"[:500])

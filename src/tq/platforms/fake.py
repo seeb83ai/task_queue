@@ -40,7 +40,7 @@ class Fake(Files):
         return PRStatus(state=p.get("state", "open"), draft=p["draft"], ci=p.get("ci", "none"),
                         approvals=p.get("approvals", 0), changes_requested=p.get("changes_requested", False),
                         open_threads=p.get("open_threads", 0), behind=p.get("behind", False),
-                        conflict=p.get("conflict", False), new_comments=comments)
+                        conflict=p.get("conflict", False), new_comments=comments, sha=p.get("sha"))
 
     def ci_log(self, project, number, max_lines=200):
         return "\n".join(self._pr(number).get("log", "").splitlines()[-max_lines:])
@@ -54,7 +54,9 @@ class Fake(Files):
         self.set_pr(number, replies=replies)
         return f"i:reply-{number}-{len(replies)}"
 
-    def merge(self, project, number, method, native):
-        self.set_pr(number, merge_requested={"method": method, "native": native},
+    def merge(self, project, number, method, native, sha):
+        if self._pr(number).get("sha") not in (None, sha):
+            raise RuntimeError("head moved")          # like the platform's 409
+        self.set_pr(number, merge_requested={"method": method, "native": native, "sha": sha},
                     **({} if native else {"state": "merged"}))
         return not native
