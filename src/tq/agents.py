@@ -11,6 +11,7 @@ from tq import config as tqconfig
 from tq.config import clean_env
 
 KEEP = ("ANTHROPIC_", "CLAUDE_")
+MODELS = ("opus", "sonnet", "haiku")   # allowed `claude --model` aliases in plans
 MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
 

@@ -100,3 +100,58 @@ subtasks:
 def test_one_pr_per_repo():
     text = "---\nprs:\n  - {key: a, repo: api}\n  - {key: b, repo: api}\n---\n## Spec\n## PR a\n## PR b\n"
     assert "one PR per repo" in errors(text)
+
+
+def fm(front, body="## Spec\n"):
+    return f"---\n{front}\n---\n{body}"
+
+
+def test_empty_depends_on_and_blocked_by_are_valid():
+    text = fm("prs:\n  - {key: api, repo: api, depends_on:}\nsubtasks:\n  - {key: s, title: S, blocked_by:}",
+              "## Spec\n## PR api\n## Subtask s\n")
+    assert plan.parse(text, REPOS).prs[0]["key"] == "api"
+
+
+def test_deps_must_be_lists():
+    msg = errors(fm("prs:\n  - {key: api, repo: api, depends_on: api}\nsubtasks:\n  - {key: s, title: S, blocked_by: x}",
+                    "## Spec\n## PR api\n## Subtask s\n"))
+    assert "depends_on must be a list" in msg and "blocked_by must be a list" in msg
+
+
+def test_prs_and_subtasks_must_be_lists():
+    msg = errors(fm("prs: foo\nsubtasks: foo"))
+    assert "prs must be a list" in msg and "subtasks must be a list" in msg
+
+
+def test_pr_entry_must_be_mapping():
+    assert "prs: entry 1 must be a mapping" in errors(fm("prs: [api]"))
+
+
+def test_repo_wrong_type():
+    assert "unknown repo" in errors(fm("prs:\n  - {key: api, repo: [a]}", "## Spec\n## PR api\n"))
+
+
+def test_model_allowlist():
+    ok = fm("prs:\n  - {key: api, repo: api, model: opus}", "## Spec\n## PR api\n")
+    plan.parse(ok, REPOS)
+    for m in ["gpt-4", '"--dangerously-skip-permissions"']:
+        msg = errors(ok.replace("opus", m))
+        assert f"model '{m.strip(chr(34))}' not allowed (use opus, sonnet, haiku)" in msg
+
+
+def test_frontmatter_must_be_mapping():
+    assert "frontmatter must be a mapping" in errors("---\n- a\n---\n## Spec\n")
+
+
+def test_subtask_pr_model_checked():
+    text = fm("subtasks:\n  - {key: s, title: S, prs: [{key: api, repo: api, model: x}]}",
+              "## Spec\n## Subtask s\n")
+    assert "model 'x' not allowed" in errors(text)
+
+
+def test_many_bad_values_at_once():
+    msg = errors(fm("prs:\n  - {key: api, repo: {x: 1}, model: gpt, depends_on: [[1]]}\n  - 5\n"
+                    "subtasks:\n  - {key: s, title: S, blocked_by: 3}"))
+    for expected in ["unknown repo", "model 'gpt' not allowed", "depends_on must be a list",
+                     "prs: entry 2 must be a mapping", "blocked_by must be a list"]:
+        assert expected in msg, (expected, msg)
