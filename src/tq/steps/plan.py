@@ -2,7 +2,7 @@
 import shutil
 
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, untrusted, watch_runs
+from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch, watch_runs
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
@@ -52,35 +52,43 @@ def start(db, cfg, task, run_id):
 
 
 
+def cleanup_run(db, cfg, run):
+    task = store.get_task(db, run["task_id"])
+    for name, repo in config.repos(cfg).items():
+        path = worktree_path(cfg, name, task["id"])
+        if path.exists():
+            if run["session_id"]:
+                agents.stop(run["session_id"], cfg)
+            git.remove(repo["path"], path)
+    shutil.rmtree(config.session_dir(cfg, session(task["id"])), ignore_errors=True)
+
+
 def cleanup(db, cfg):
     """Stop finished plan sessions and remove their worktrees."""
     for run in db.execute("""SELECT r.* FROM runs r WHERE r.role='plan' AND r.result NOT IN ('running','rate_limited')
                              AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.role='plan'
-                                             AND x.result IN ('running','rate_limited'))"""):
-        task = store.get_task(db, run["task_id"])
-        for name, repo in config.repos(cfg).items():
-            path = worktree_path(cfg, name, task["id"])
-            if path.exists():
-                if run["session_id"]:
-                    agents.stop(run["session_id"], cfg)
-                git.remove(repo["path"], path)
-        shutil.rmtree(config.session_dir(cfg, session(task["id"])), ignore_errors=True)
+                                             AND x.result IN ('running','rate_limited'))""").fetchall():
+        guarded(db, cfg, "plan-cleanup", run["id"], run["task_id"], cleanup_run, db, cfg, run)
+
+
+def plan_none(db, cfg, task):
+    if task["repo"] not in config.repos(cfg):
+        store.update_task(db, task["id"], attention="plan mode none needs a configured repo (tq add --repo)")
+        return
+    try:
+        with store.tx(db):
+            store.transition(db, task["id"], "planned")
+            store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
+                                              f"## Spec\n{untrusted(task['body'])}\n## PR main\n{untrusted(task['body'])}\n")
+    except store.InvalidTransition:
+        pass   # cancelled meanwhile
 
 
 def plan_without_agent(db, cfg):
     """plan_mode none: the ticket is the plan, one PR in the task repo."""
     for task in db.execute("""SELECT * FROM tasks WHERE state='new' AND kind='task' AND attention IS NULL
                               AND paused=0 AND plan_mode='none'""").fetchall():
-        if task["repo"] not in config.repos(cfg):
-            store.update_task(db, task["id"], attention="plan mode none needs a configured repo (tq add --repo)")
-            continue
-        try:
-            with store.tx(db):
-                store.transition(db, task["id"], "planned")
-                store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
-                                                  f"## Spec\n{untrusted(task['body'])}\n## PR main\n{untrusted(task['body'])}\n")
-        except store.InvalidTransition:
-            continue   # cancelled meanwhile
+        guarded(db, cfg, "plan-none", task["id"], task["id"], plan_none, db, cfg, task)
 
 
 def auto_approve(db, cfg):
@@ -99,7 +107,9 @@ def auto_approve(db, cfg):
 def tick(db, cfg):
     plan_without_agent(db, cfg)
     running = store.running_runs(db, "plan")
-    watch_runs(db, running, back_state="new")
+    watch_runs(db, running, watcher=lambda db, run, sessions: guarded(
+        db, cfg, "session", run["id"], run["task_id"],
+        lambda: watch(db, run, agents.status(run["session_id"], sessions), back_state="new")))
     cleanup(db, cfg)
 
     limits = cfg.get("limits", {})

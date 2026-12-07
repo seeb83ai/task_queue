@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, emit, fail_start, guarded, may_start, over_task_cap, notes, render, watch_runs
+from tq.steps.common import db_file, emit, fail_start, guarded, may_start, over_task_cap, notes, render, watch, watch_runs
 
 TAIL = 200
 
@@ -214,7 +214,9 @@ blocked = store.is_blocked
 
 def tick(db, cfg):
     running = store.running_runs(db, "implement")
-    watch_runs(db, running, back_state="approved")
+    watch_runs(db, running, watcher=lambda db, run, sessions: guarded(
+        db, cfg, "session", run["id"], run["task_id"],
+        lambda: watch(db, run, agents.status(run["session_id"], sessions), back_state="approved")))
     for run in db.execute("""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
                              WHERE r.role='implement' AND r.result='done' AND t.state='implementing'
                              AND (t.attention IS NULL OR t.attention NOT LIKE ?)""", (PR_FAILED + "%",)).fetchall():
