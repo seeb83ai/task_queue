@@ -23,11 +23,13 @@ DEFAULT_LIMITS = {"plan": 2, "implement": 5, "review": 3}
 
 def state(db, cfg=None):
     limits = (cfg or {}).get("limits", {})
-    running = [r for r in store.list_table(db, "runs") if r["result"] == "running"]
+    runs = [r for r in store.list_table(db, "runs") if r["result"] in ("running", "rate_limited")]
+    running = [r for r in runs if r["result"] == "running"]
     u = usage.usage()
     tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
     return {"tasks": tasks, "prs": store.list_table(db, "prs"),
-            "runs": running, "paused": bool(store.get_meta(db, "paused")),
+            "runs": runs, "rate_limited_until": store.get_meta(db, "rate_limited_until"),
+            "paused": bool(store.get_meta(db, "paused")),
             "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
                        for step, roles in STEP_ROLES.items()},
             "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct},

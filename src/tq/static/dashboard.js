@@ -33,10 +33,19 @@ export function badges(state, task) {
     ...(TERMINAL.includes(task.state) && task.state !== "done"
       ? [{ kind: "final", text: task.state[0].toUpperCase() + task.state.slice(1) }] : []),
     ...(run ? [{ kind: "run", text: run.role }] : []),
+    ...((state.runs || []).some(r => r.task_id === task.id && r.result === "rate_limited") ? [{ kind: "limited", text: "rate limited" }] : []),
     ...(task.blocked ? [{ kind: "blocked", text: "blocked" }] : []),
     ...(task.paused ? [{ kind: "paused", text: "paused" }] : []),
     ...(task.attention ? [{ kind: "attention", text: task.attention }] : []),
   ];
+}
+
+export function runStatus(run, task, state, now = Date.now()) {
+  if (run.result === "rate_limited") {
+    return state.rate_limited_until && Date.parse(state.rate_limited_until) > now
+      ? `rate limited until ${state.rate_limited_until}` : "rate limited, resumes when usage drops";
+  }
+  return (task.attention || "").startsWith("waiting for you") ? "waiting for you" : "working";
 }
 
 export function limitsText(state) {
@@ -88,9 +97,8 @@ function renderAgents(state) {
     <tr><th>Task</th><th>Role</th><th>Model</th><th>Runtime</th><th>Status</th><th>Attach</th></tr>
     ${state.runs.map(r => {
       const task = state.tasks.find(t => t.id === r.task_id) || {};
-      const waiting = (task.attention || "").startsWith("waiting for you");
       return `<tr><td>#${r.task_id} ${title(r.task_id)}</td><td>${esc(r.role)}</td><td>${esc(r.model)}</td>
-        <td>${runtime(r)}</td><td>${waiting ? "waiting for you" : "working"}</td>
+        <td>${runtime(r)}</td><td>${esc(runStatus(r, task, state))}</td>
         <td><code class="copy" title="click to copy">${esc(attachCommand(r))}</code></td></tr>`;
     }).join("")}</table>` : `<p class="empty">No agents running</p>`;
 }

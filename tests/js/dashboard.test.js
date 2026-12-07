@@ -94,3 +94,20 @@ test("a failed approval offers approve to resume it", () => {
   assert.deepEqual(actionsFor({ state: "approving", error: "approve failed: x" }), ["approve"]);
   assert.deepEqual(actionsFor({ state: "approving" }), []);
 });
+
+import { runStatus } from "../../src/tq/static/dashboard.js";
+
+test("runStatus", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const rl = { result: "rate_limited" };
+  assert.equal(runStatus(rl, {}, { rate_limited_until: "2026-12-10T13:00:00Z" }, now), "rate limited until 2026-12-10T13:00:00Z");
+  assert.equal(runStatus(rl, {}, { rate_limited_until: "2026-12-10T11:00:00Z" }, now), "rate limited, resumes when usage drops");
+  assert.equal(runStatus(rl, {}, { rate_limited_until: null }, now), "rate limited, resumes when usage drops");
+  assert.equal(runStatus({ result: "running" }, { attention: "waiting for you: x" }, {}, now), "waiting for you");
+  assert.equal(runStatus({ result: "running" }, {}, {}, now), "working");
+});
+
+test("badges shows rate limited instead of run badge", () => {
+  const state = { runs: [{ task_id: 1, result: "rate_limited" }] };
+  assert.deepEqual(badges(state, { id: 1, state: "implementing" }), [{ kind: "limited", text: "rate limited" }]);
+});

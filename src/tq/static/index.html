@@ -82,9 +82,10 @@
   .chip.repo::before { border-radius: 2px; background: var(--faint); }
   .chip.run { color: var(--accent); } .chip.run::before { animation: pulse 1.6s ease-in-out infinite; }
   .chip.attention { color: #b4690e; border-color: color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 8%, transparent); }
+  .chip.limited { color: #b4690e; border-color: color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 8%, transparent); }
   .chip.blocked { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
   .chip.final::before { background: none; content: "✕"; width: auto; height: auto; font-size: 10px; }
-  @media (prefers-color-scheme: dark) { .chip.attention { color: var(--amber); } }
+  @media (prefers-color-scheme: dark) { .chip.attention, .chip.limited { color: var(--amber); } }
   @keyframes pulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .chip.run::before { animation: none; } }
   .card .card-actions { display: flex; gap: 6px; margin-top: 10px; }

@@ -188,3 +188,14 @@ def test_start_binds_ipv6_loopback(env):
                                      ("192.168.1.2", False), ("localhost.evil.example", False)])
 def test_loopback(name, ok):
     assert web.loopback(name) is ok
+
+
+def test_state_includes_rate_limited_runs(server, env):
+    db = store.connect(env / "tq.db")
+    for result in ("running", "rate_limited", "done"):
+        db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (1,'implement','2026-01-01',?)", (result,))
+    store.set_meta(db, "rate_limited_until", "2099-01-01T00:00:00+00:00")
+    data = json.loads(get(server + "/api/state")[2])
+    assert sorted(r["result"] for r in data["runs"]) == ["rate_limited", "running"]
+    assert data["rate_limited_until"] == "2099-01-01T00:00:00+00:00"
+    assert data["limits"]["implement"][0] == 1
