@@ -2,6 +2,20 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def close_dbs(monkeypatch):
+    """Tests leave connections open (3 fds each: db, wal, shm); the full suite runs out of fds."""
+    from tq import store
+    opened, real = [], store.connect
+    monkeypatch.setattr(store, "connect", lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
+    yield
+    for db in opened:
+        try:
+            db.close()
+        except Exception:  # noqa: BLE001 – already closed by the test
+            pass
+
+
+@pytest.fixture(autouse=True)
 def no_real_usage(monkeypatch):
     """Never ask the real `claude` for the user's subscription usage."""
     from tq import usage
