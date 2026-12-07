@@ -277,11 +277,17 @@ Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`).
 
 ## 10. HTTP API
 
-`127.0.0.1:<port>`, JSON, no auth.
+`127.0.0.1:<port>`, JSON. No login; four guards block cross-site and DNS-rebinding requests.
+"Loopback" means `localhost`, `127.0.0.0/8` or `::1`.
+
+1. **Loopback-only bind.** A non-loopback `service.dashboard.host` refuses to start: `tq serve` prints that you must bind to 127.0.0.1 and use an SSH tunnel, then exits with code 1.
+2. **Host.** Every request needs a `Host` header whose hostname is loopback (the port is ignored). Else 403 `{"error": "forbidden"}`.
+3. **POST.** Every POST needs `Content-Type: application/json` (a `charset` parameter is allowed), no `Origin` or a loopback `Origin` (`null` is foreign), and `X-TQ-Token` equal to the per-process token. Else 403 `{"error": "forbidden"}`, before the body is read.
+4. **Token.** `web.start` makes a random token per process. `GET /` puts it into `<meta name="tq-token">`; `dashboard.js` sends it as `X-TQ-Token`.
 
 | Method | Path | Body / result |
 |---|---|---|
-| GET | `/` | `index.html` |
+| GET | `/` | `index.html` with the token |
 | GET | `/dashboard.js` | static |
 | GET | `/api/state` | `{tasks, prs, runs (running), limits: {step: [used, max]}, usage, paused}` |
 | GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
@@ -289,7 +295,7 @@ Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`).
 | POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, cancel, pause, resume; `priority` with `{priority}` |
 | POST | `/api/pause`, `/api/resume` | global |
 
-Errors: 400 with `{error}` for an invalid transition or validation error, 404 for an unknown id.
+Errors: 400 with `{error}` for an invalid transition or validation error, 403 when a guard fails, 404 for an unknown id.
 
 ## 11. Dashboard
 

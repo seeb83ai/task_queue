@@ -75,7 +75,8 @@ Not enforced:
 Recommendation: for repositories you care about, run tq as a separate user or in a container without your keys,
 then set `agents.sandbox: true`.
 
-**The dashboard has no login.** It binds to `127.0.0.1`; do not expose it on a network.
+**The dashboard has no login.** It binds to loopback only and refuses to start on another host (use an SSH tunnel).
+It rejects foreign `Host` headers and blocks cross-site requests with a per-process token.
 
 ## Autostart (optional)
 

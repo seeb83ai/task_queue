@@ -313,3 +313,11 @@ def test_serve_starts_after_killed_daemon(env, fake_claude):
     finally:
         daemon2.kill()
         daemon2.wait()
+
+
+def test_serve_refuses_non_loopback_host(env, capsys, monkeypatch):
+    from tq import daemon
+    monkeypatch.setattr(daemon, "run", lambda *a: pytest.fail("daemon must not start"))
+    (env / "config.yaml").write_text("service: {dashboard: {host: 0.0.0.0, port: 0}}\n")
+    assert cli.main(["serve"]) == cli.EXIT_INVALID
+    assert "SSH tunnel" in capsys.readouterr().err
