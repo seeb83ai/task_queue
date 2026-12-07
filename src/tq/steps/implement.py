@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, emit, fail_start, may_start, over_task_cap, notes, render, watch
+from tq.steps.common import db_file, emit, fail_start, guarded, may_start, over_task_cap, notes, render, watch
 
 TAIL = 200
 
@@ -162,7 +162,12 @@ def finish(db, cfg, run):
         agents.stop(run["session_id"])
         return
     store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
-    resume(db, cfg, run, f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+    try:
+        resume(db, cfg, run, f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+    except Exception:
+        # a failed resume must not leave a running run on a dead session: the gate runs again after the backoff
+        store.update_run(db, run["id"], result="done", ended_at=run["ended_at"], attempts=run["attempts"])
+        raise
 
 
 def resume(db, cfg, run, message):
@@ -189,7 +194,7 @@ def tick(db, cfg):
     for run in db.execute("""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
                              WHERE r.role='implement' AND r.result='done' AND t.state='implementing'
                              AND (t.attention IS NULL OR t.attention NOT LIKE ?)""", (PR_FAILED + "%",)).fetchall():
-        finish(db, cfg, dict(run))
+        guarded(db, cfg, "finish", run["id"], run["task_id"], finish, db, cfg, dict(run))
 
     free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement"))
     rows = db.execute("""SELECT t.id FROM tasks t WHERE t.state='approved' AND t.kind='task' AND t.attention IS NULL

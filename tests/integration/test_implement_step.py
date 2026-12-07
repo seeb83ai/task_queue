@@ -342,3 +342,33 @@ def test_task_cap_blocks_claim_until_retry(env, setup, fake_claude):
     actions.retry(db, tid)
     implement.tick(db, cfg)
     assert store.get_task(db, tid)["state"] == "implementing"
+
+
+def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
+    from tq import agents
+    db = store.connect(env / "tq.db")
+    ids = []
+    for n in (1, 2):
+        tid = store.add_task(db, title=f"T{n}", source="user", state="implementing", plan_md=PLAN)
+        db.execute("INSERT INTO prs (task_id, key, repo, branch, state) VALUES (?, 'api', 'api', ?, 'draft')", (tid, f"tq/t{tid}"))
+        db.execute("INSERT INTO runs (task_id, role, result, attempts, session_id, started_at, ended_at) VALUES (?, 'implement', 'done', 0, ?, '2024-01-01T00:00:00+00:00', '2024-01-01T00:00:00+00:00')", (tid, f"old{n}"))
+        ids.append(tid)
+    monkeypatch.setattr(implement, "run_checks", lambda *a: "red")
+    monkeypatch.setattr(implement, "worktrees", lambda *a: ["/tmp"])
+    monkeypatch.setattr(agents, "list_sessions", lambda: {})
+    calls = []
+
+    def start(*a, **kw):
+        calls.append(kw["resume"])
+        if kw["resume"] == "old1":
+            raise agents.AgentError("claude stop failed")
+        return "new2"
+    monkeypatch.setattr(agents, "start", start)
+    implement.tick(db, cfg)
+    run = lambda t: db.execute("SELECT result, attempts, session_id FROM runs WHERE task_id=?", (t,)).fetchone()
+    assert tuple(run(ids[1])) == ("running", 1, "new2")
+    assert tuple(run(ids[0])) == ("done", 0, "old1")
+    err = store.get_task(db, ids[0])["error"]
+    assert "finish" in err and "claude stop failed" in err
+    implement.tick(db, cfg)
+    assert calls.count("old1") == 1
