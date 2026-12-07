@@ -116,7 +116,7 @@ def test_cancelled_blocker_needs_user_who_can_drop_it(setup):
     assert store.get_task(db, work)["attention"].startswith("blocker cancelled")
     actions.act(db, cfg, work, "unblock")
     assert store.get_task(db, work)["attention"] is None
-    assert {t["id"]: t for t in web.state(db)["tasks"]}[work]["blocked"] is False
+    assert {t["id"]: t for t in web.state(db, cfg, None)["tasks"]}[work]["blocked"] is False
     sync.tick(db, cfg)
     assert store.get_task(db, work)["attention"] is None and not store.is_blocked(db, work)
 
