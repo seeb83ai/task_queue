@@ -145,7 +145,7 @@ def cfg(env, repo):
         "service": {"worktrees": str(env / "wt")},
         "limits": {"plan": 2, "implement": 5, "review": 3},
         "models": {"plan": {"model": "opus", "effort": "high"}},
-        "agents": {"permission_mode": "acceptEdits", "allowed_tools": ["Bash(tq *)"],
+        "agents": {"sandbox": True, "permission_mode": "acceptEdits", "allowed_tools": ["Bash(tq *)"],
                    "disallowed_tools": ["Bash(git push*)"]},
         "instances": {"github": {"type": "github", "token_env": "GITHUB_TOKEN"}},
         "repos": [{"name": "api", "path": str(repo), "default_branch": "main"}],

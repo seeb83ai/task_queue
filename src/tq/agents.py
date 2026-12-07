@@ -15,6 +15,8 @@ from tq.config import clean_env
 KEEP = ("ANTHROPIC_", "CLAUDE_")
 BLANK = ("GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "JIRA_TOKEN")   # platform defaults plus gh's own
 MODELS = ("opus", "sonnet", "haiku")   # allowed `claude --model` aliases in plans
+TOOLS = "Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch"   # explicit: under --restricted, "default" drops Bash
+CLAUDE_OWN = {"~/.claude": "~/.claude/.credentials.json"}   # Claude itself needs the rest of ~/.claude
 MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
 
@@ -25,7 +27,9 @@ class AgentError(RuntimeError):
 def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, settings=None):
     a = cfg.get("agents", {})
     argv = ["claude", "--bg", "--model", model, "--effort", effort,
-            "--permission-mode", a.get("permission_mode", "auto")]
+            "--permission-mode", a.get("permission_mode", "auto"),
+            # restricted: file tools stay in the session folder, no user/project settings, hooks, MCP or WebFetch
+            "--restricted", "--strict-mcp-config", "--tools", TOOLS]
     if resume:   # --resume needs the full session UUID; the short id opens the session picker
         argv += ["--resume", full_id(resume)]
     if a.get("allowed_tools"):
@@ -50,12 +54,11 @@ def settings(cfg, db):
         return s
     sb["failIfUnavailable"], sb["allowUnsandboxedCommands"] = True, False
     fs = sb.setdefault("filesystem", {})
-    home = Path("~").expanduser()
     # ponytail: <repo>/.git assumes a normal clone; use `git rev-parse --git-common-dir` if a bare or linked repo is configured
     gits = [r["path"] / ".git" for r in tqconfig.repos(cfg).values() if (r["path"] / ".git").exists()]
     hooks = [p for g in gits for p in (g / "hooks", g / "config") if p.exists()]
     for key, add in (("allowWrite", [Path(db).parent, *gits]), ("denyWrite", hooks),
-                     ("denyRead", [home / ".ssh", home / ".config/gh", home / ".claude/.credentials.json",
+                     ("denyRead", [*(Path(CLAUDE_OWN.get(p, p)).expanduser() for p in tqconfig.CREDENTIAL_PATHS),
                                    tqconfig.path().parent / "env"])):
         fs[key] = [*fs.get(key, []), *map(str, add)]
     s["sandbox"] = sb
@@ -84,10 +87,21 @@ def map_status(entry):
     return "waiting" if status in ("idle", "waiting") else "running"
 
 
+def isolation_error(cfg):
+    """None when agents run in a sandbox, else what to configure (README, Security notes)."""
+    a = cfg.get("agents") or {}
+    if a.get("sandbox") or ((a.get("claude_settings") or {}).get("sandbox") or {}).get("enabled"):
+        return None
+    return ("agents need a sandbox: set agents.claude_settings.sandbox.enabled: true (needs bwrap and socat), "
+            "or agents.sandbox: true when tq and Claude's background service run isolated (see README, Security notes)")
+
+
 def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
     Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
     agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
+    if err := isolation_error(cfg):
+        raise AgentError(err)
     st = settings(cfg, db)
     if (st.get("sandbox") or {}).get("enabled") and sys.platform == "linux":
         missing = [b for b in ("bwrap", "socat") if not shutil.which(b)]

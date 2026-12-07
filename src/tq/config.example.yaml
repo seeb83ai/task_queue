@@ -35,21 +35,24 @@ agents:
                                 # Fix agents then start fresh instead of resuming the implement session; set false to keep resuming.
   resume_max_tokens: 100000     # fix agents resume a session only up to this context size (tokens); bigger -> fresh session with plan section + notes. 0 = always fresh.
   permission_mode: auto          # Claude Code classifier approves safe commands; acceptEdits stops at every unlisted command
+  # Agents need a sandbox: tq serve refuses to start without claude_settings.sandbox.enabled or sandbox: true.
   # true only when tq and Claude's background service run isolated (container or separate user
-  # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it. With false, tq refuses
-  # allowlist entries that run repository code (uv, npm, make, git rebase, ...).
+  # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it.
   sandbox: false
-  # Claude Code's own sandbox (Linux: apt install bubblewrap socat). Agent Bash commands then run in
+  # Claude Code's own sandbox (Linux: apt install bubblewrap socat). Agent Bash commands run in
   # bubblewrap: writes only in the session folder, /tmp, tq's DB folder and the repos' .git; no network
-  # except allowedDomains; ~/.ssh, ~/.config/gh, ~/.config/tq/env and Claude's credentials are hidden.
-  # tq passes this block to `claude --settings` and adds those paths. While it is on, the allowlist
-  # check below is off. Without bwrap/socat, sessions do not start.
-  # claude_settings:
-  #   sandbox:
-  #     enabled: true
-  #     autoAllowBashIfSandboxed: true
-  #     network:
-  #       allowedDomains: [pypi.org, files.pythonhosted.org, registry.npmjs.org]
+  # except allowedDomains; credential files (~/.ssh, ~/.config/gh, ~/.git-credentials, ...) and
+  # ~/.config/tq/env are hidden. tq passes this block to `claude --settings` and adds those paths.
+  # Every session also runs in Claude's restricted mode: file tools only in the session folder, no
+  # WebFetch, no MCP servers or connectors, no user/project settings, plugins or hooks.
+  # allowedDomains must not cover an instance host (api.github.com, github.com, gitlab.com, your Jira, ...):
+  # the config does not load then, because Bash could reach it with your token.
+  claude_settings:
+    sandbox:
+      enabled: true
+      autoAllowBashIfSandboxed: true
+      network:
+        allowedDomains: [pypi.org, files.pythonhosted.org, registry.npmjs.org]
   # In auto mode, other commands still reach the classifier: agents can still run tests.
   allowed_tools:
     - "Bash(tq *)"

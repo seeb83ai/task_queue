@@ -3,46 +3,40 @@ import yaml
 
 from tq import config
 
-UNSAFE = ["Bash(uv *)", "Bash(npm *)", "Bash(make *)", "Bash(git rebase*)", "Bash(git -C *)"]
-
-
 def load_with(env, agents):
     (env / "config.yaml").write_text(yaml.safe_dump({"agents": agents}))
     return config.load()
 
 
-def test_unsafe_entries_rejected_without_sandbox(env):
+INSTANCES = {"gh": {"type": "github"}, "gl": {"type": "gitlab", "url": "https://gitlab.com"},
+             "corp": {"type": "gitlab", "url": "https://git.corp.example:8443/"},
+             "jira": {"type": "jira", "url": "https://corp.atlassian.net"}, "files": {"type": "files", "path": "/t"}}
+
+
+def load_domains(env, domains):
+    (env / "config.yaml").write_text(yaml.safe_dump({"instances": INSTANCES, "agents": {
+        "claude_settings": {"sandbox": {"enabled": True, "network": {"allowedDomains": domains}}}}}))
+    return config.load()
+
+
+def test_allowed_domains_that_open_a_token_host_are_refused(env):
+    bad = ["api.github.com", "github.com", "*.github.com", "*", "gitlab.com", "corp.atlassian.net",
+           "*.atlassian.net", "git.corp.example"]
     with pytest.raises(config.ConfigError) as e:
-        load_with(env, {"allowed_tools": UNSAFE + ["Bash(tq *)"]})
+        load_domains(env, bad + ["pypi.org"])
     msg = str(e.value)
-    for entry in UNSAFE:
-        assert f'"{entry}"' in msg
-    assert "Bash(tq *)" not in msg
-    assert "agents.sandbox" in msg
+    assert all(f'"{d}" opens' in msg for d in bad) and "pypi.org" not in msg
+    assert len(msg.splitlines()) == len(bad)
 
 
-def test_unsafe_entries_allowed_with_sandbox(env):
-    assert load_with(env, {"sandbox": True, "allowed_tools": UNSAFE})["agents"]["sandbox"] is True
-
-
-@pytest.mark.parametrize("entry", ["Bash(pnpm *)", "Bash(npx *)", "Bash(pytest*)", "Bash(uv run pytest*)",
-                                   "Bash(git -C * rebase*)", "Bash(git config*)", "Bash(git -c *)",
-                                   "Bash(*)", "Bash", "Bash(python3 *)", "Bash(sh*)",
-                                   "Bash(git -C /repo rebase*)"])
-def test_unsafe_cases(env, entry):
-    with pytest.raises(config.ConfigError, match=entry.replace("(", r"\(").replace(")", r"\)").replace("*", r"\*")):
-        load_with(env, {"allowed_tools": [entry]})
-
-
-@pytest.mark.parametrize("entry", ["Bash(tq *)", "Bash(git -C * status*)", "Bash(git -C * rebase --continue*)",
-                                   "Read", "Edit", "Bash(uvicorn *)"])
-def test_safe_cases(env, entry):
-    load_with(env, {"allowed_tools": [entry]})
+def test_allowed_domains_without_token_hosts_load(env):
+    assert load_domains(env, ["pypi.org", "*.npmjs.org", "notgithub.com"])
 
 
 def test_shipped_example_loads(env):
     assert not (env / "config.yaml").exists()
-    assert config.load()["agents"]["sandbox"] is False
+    agents = config.load()["agents"]
+    assert agents["sandbox"] is False and agents["claude_settings"]["sandbox"]["enabled"] is True
 
 
 def test_shipped_example_has_new_denies():
@@ -54,14 +48,3 @@ def test_shipped_example_has_new_denies():
 def test_config_without_agents_section_loads(env):
     (env / "config.yaml").write_text("service: {}\n")
     assert "agents" not in config.load()
-
-
-def test_non_string_entry_loads(env):
-    load_with(env, {"allowed_tools": [123]})
-
-
-def test_claude_sandbox_allows_unsafe_entries_only_when_enabled(env):
-    on = {"claude_settings": {"sandbox": {"enabled": True}}, "allowed_tools": ["Bash(uv *)"]}
-    assert load_with(env, on)
-    with pytest.raises(config.ConfigError):
-        load_with(env, {"claude_settings": {"sandbox": {"enabled": False}}, "allowed_tools": ["Bash(uv *)"]})

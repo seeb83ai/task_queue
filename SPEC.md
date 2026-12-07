@@ -260,7 +260,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned (defense in depth: this has no effect on `--bg` sessions, see [Environment of background sessions](#environment-of-background-sessions); tq blanks the names below in the session through `--settings` `env`, passed on every start and resume): it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P --restricted --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned (defense in depth: this has no effect on `--bg` sessions, see [Environment of background sessions](#environment-of-background-sessions); tq blanks the names below in the session through `--settings` `env`, passed on every start and resume): it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 
@@ -276,7 +276,7 @@ Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`).
 
 - **sync**: import `search()` results as `new`. A ticket whose author (`Ticket.author`; Jira: `creator`) is not trusted is imported as `proposed`, with a note; this applies to every import except the user's own `tq add <ref>`. Trusted authors of an instance: the token owner (`me()`) plus `trusted_authors`. A ticket whose title or body was last edited by an untrusted user (`Ticket.editors`: last title and last body editor after creation; Jira `expand=changelog`, GitLab system notes, GitHub GraphQL `editor` and last rename actor; none for files) is imported as `proposed` too; on refresh such an edit is not applied: it becomes an untrusted note and attention (retry = ignore; a trusted user editing the ticket takes it over). Ticket comments become notes; a comment from an untrusted author becomes a note with `untrusted=1`, which the dashboard shows and no prompt gets. For each open imported task, `fetch` once per state it enters (and on every tick while a reassignment awaits its second look) and apply the change table of CONCEPT §5.0. Children of an epic or ticket are imported. Unknown `blocked_by` tickets are imported as `proposed` (`source=dependency:<id>`).
 - **plan**: claim `new` tasks (not epics) up to `limits.plan`. Create a detached worktree on `origin/<default>` for each repo involved (task.repo, otherwise all repos of the instance, using `add_dirs`). Start the `plan` session. When a run ends without a valid submit: retry once, then `needs_user`.
-- **implement**: claim `approved` tasks that are not blocked, up to `limits.implement`. Emit `in_progress`. Create worktrees on `tq/{key}-{slug}`. Start the `implement` session. On `tq done`: run the repo checks in each worktree (`stdin` from `/dev/null`, cleaned environment with the same filter but no `ANTHROPIC_`/`CLAUDE_` exception, `workflow.check_timeout` seconds per command; a timeout kills the process group and counts as a red check). Each check runs under `bwrap --dev-bind / / --unshare-pid --proc /proc --die-with-parent` (`workflow.check_sandbox`, default true). Hidden: credential paths (`HIDE`), the tq config dir, the DB files, `/tmp`, `$XDG_RUNTIME_DIR` and `workflow.check_hide` (tmpfs over directories, `/dev/null` over files; missing paths skipped). Then the worktree and the main clone are bound back read-write. `tq serve` runs a `bwrap ... true` probe and exits `EXIT_INVALID` if it fails while a repo has checks; `check_sandbox: false` opts out. If they are red, resume with the tail (≤ 200 lines) up to `check_retries`. If they are green, push, reuse the open PR of the branch (`find_pr`) or run `open_pr(draft=True)` with `Closes <ref>` (a crash after `open_pr` must not open a second PR or fail on the platform's duplicate error), then `in_review`. A failed check gate or resume of one run (e.g. `claude stop` fails) backs off that run (`common.guarded`, kind `finish`) and leaves it `done`; the other runs of the tick go on.
+- **implement**: claim `approved` tasks that are not blocked, up to `limits.implement`. Emit `in_progress`. Create worktrees on `tq/{key}-{slug}`. Start the `implement` session. On `tq done`: run the repo checks in each worktree (`stdin` from `/dev/null`, cleaned environment with the same filter but no `ANTHROPIC_`/`CLAUDE_` exception, `workflow.check_timeout` seconds per command; a timeout kills the process group and counts as a red check). Each check runs under `bwrap --dev-bind / / --unshare-pid --proc /proc --die-with-parent` (`workflow.check_sandbox`, default true). Hidden: credential paths (`config.CREDENTIAL_PATHS`), the tq config dir, the DB files, `/tmp`, `$XDG_RUNTIME_DIR` and `workflow.check_hide` (tmpfs over directories, `/dev/null` over files; missing paths skipped). Then the worktree and the main clone are bound back read-write. `tq serve` runs a `bwrap ... true` probe and exits `EXIT_INVALID` if it fails while a repo has checks; `check_sandbox: false` opts out. If they are red, resume with the tail (≤ 200 lines) up to `check_retries`. If they are green, push, reuse the open PR of the branch (`find_pr`) or run `open_pr(draft=True)` with `Closes <ref>` (a crash after `open_pr` must not open a second PR or fail on the platform's duplicate error), then `in_review`. A failed check gate or resume of one run (e.g. `claude stop` fails) backs off that run (`common.guarded`, kind `finish`) and leaves it `done`; the other runs of the tick go on.
 - **watch**: for each PR in `draft|ready|mergeable`, for tasks in `in_review`/`mergeable`, call `status()` and record `merged`/`closed`; the other events of the table apply only to tasks without attention and not paused. `poll` checks the task again after it has stored merged/closed, a new head and CI: a task that has attention or is paused (for example set by another PR of the task in the same tick, or when sync polls) gets no fix, rebase, state change or new attention. A fix round counts when the agent starts. A fix run resumes the newest listed implement/fix session of the task only when its context is at most `agents.resume_max_tokens` (default 100000; `0` = always fresh; unknown size: resume); otherwise it starts fresh. Then apply the event table of CONCEPT §5.4. Comments are filtered: ids in `posted_comments`, bots that are not in `bot_allowlist`, and humans that are not trusted authors (token owner plus `trusted_authors`). A filtered human comment becomes an untrusted note once. Tracker, PR and CI text in prompts is wrapped in an `<untrusted-input note="…">` block (`common.untrusted`). A fix run needs a free `limits.review` slot. Events are batched per PR. The service stores the ids of the comments in a `fix_review` prompt in `runs.comment_ids`; `tq pr reply` accepts only those ids (other runs cannot reply). `tq pr reply` entries are posted by the service and recorded in `posted_comments`.
 - **merge**: for each `mergeable` PR whose conditions hold (CONCEPT §5.5), in `depends_on` order: `merge(native=merge_via=='native')`. Merges done by hand are detected by watch. After a merge: remove the worktree, delete the branch, check whether the task is `done`, and check whether dependents are unblocked (rebase their existing worktrees).
 
@@ -403,12 +403,18 @@ of the process that ran `claude --bg`. Consequences:
   process (see "Claude sandbox" below). So:
   - The default allowlist is minimal (read-only git, `git add`/`commit`, `tq`). In `auto` mode, unlisted commands
     still go to the classifier, so this costs classifier calls, not function. tq runs the repo checks itself.
-  - `config.load()` validates `agents.allowed_tools` and refuses entries that run repository code or change git
-    config (`uv`, `npm`, `make`, `git rebase`, `git config`, `git -c`, `git -C *`, ...). `tq serve` and every CLI
-    command stop with the list of bad entries.
-  - The check is off when `agents.claude_settings.sandbox.enabled` is true, or when `agents.sandbox: true`
-    (default `false`). The operator sets the latter only after isolating tq and the background service
-    (container or separate user without `~/.config/tq`, `~/.ssh`, `gh` login). tq does not verify it.
+  - **The sandbox is mandatory.** `tq serve` (exit 1) and `agents.start` (`AgentError`) refuse when neither
+    `agents.claude_settings.sandbox.enabled` nor `agents.sandbox: true` is set (`agents.isolation_error`). The
+    shipped config turns the Claude sandbox on. The operator sets `agents.sandbox: true` only after isolating tq and
+    the background service (container or separate user without `~/.config/tq`, `~/.ssh`, `gh` login). tq does not
+    verify it.
+  - The old allowlist check (refuse `uv`, `npm`, `git rebase`, ... entries) is gone: it only ran without a sandbox,
+    and that case no longer starts agents.
+  - `config.load()` refuses `sandbox.network.allowedDomains` entries that cover a host where an instance token works:
+    the host of each instance `url` (GitHub default `api.github.com`; `type: files` skipped), plus `<x>` for an
+    `api.<x>` host (git over https). An entry `d` is refused when `d == "*"`, `d == host`, or `d = *.<suffix>`
+    matches the host or a subdomain. One error lists every bad entry.
+  - Every session runs in restricted mode (see "Restricted mode" below), which closes the non-Bash paths.
 
 ### Claude sandbox
 Measured on Claude Code 2.1.337 (WSL2, bwrap 0.11.1, socat 1.8.1):
@@ -430,21 +436,46 @@ Measured on Claude Code 2.1.337 (WSL2, bwrap 0.11.1, socat 1.8.1):
   - Seen once, not reproduced: bwrap failed setup ("Can't get type of source .../.mcp.json: No such file") for a
     missing file in a user `additionalDirectories` entry. Every Bash call then fails and the agent stops → `needs_user`.
 
-Rules tq applies (`agents.claude_settings`, default unset; passed as `--settings '<json>'` on every start and resume):
+Rules tq applies (`agents.claude_settings`, sandbox on in the shipped config; passed as `--settings '<json>'` on every start and resume):
 - When `sandbox.enabled` is true, tq forces `failIfUnavailable: true` and `allowUnsandboxedCommands: false`.
 - It appends to `filesystem.allowWrite`: the DB's folder and `<repo>/.git` of every configured repo that exists.
 - It appends to `filesystem.denyWrite`: `<repo>/.git/hooks` and `<repo>/.git/config` where they exist (a planted
   hook would run in your own checkout).
-- It appends to `filesystem.denyRead`: `~/.ssh`, `~/.config/gh`, `~/.claude/.credentials.json` and the tq env file.
+- It appends to `filesystem.denyRead`: `config.CREDENTIAL_PATHS` (also hidden from repo checks: `~/.ssh`, `~/.gnupg`,
+  `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.claude.json`, `~/.aws`, ...), with `~/.claude` narrowed to
+  `~/.claude/.credentials.json` (Claude itself needs `~/.claude`), and the tq env file. Defense in depth: Bash has
+  no network to the token hosts anyway.
   The tq config folder stays readable: agent `tq` commands read `config.yaml` and `repos.yaml` there.
 - `env`: tq sets to `""` every value of an `instances.*.*_env` key plus `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `JIRA_TOKEN`, except names starting with `ANTHROPIC_`/`CLAUDE_`. These blanks override the same names in `agents.claude_settings.env`; other entries stay.
 - Only existing paths go into allowWrite/denyWrite (a missing path can break bwrap setup). Config entries stay first.
 - `agents.start` raises `AgentError` on Linux when `bwrap` or `socat` is not on PATH, so `fail_start` shows the reason.
 - Ceiling: the DB folder (`~/.tq`) also holds other tasks' worktrees, so a sandboxed agent can write them and the DB.
-  Agents can move refs in your repo's `.git`. The Read/Edit/WebFetch tools are not in bwrap.
+  Agents can move refs in your repo's `.git`. The file tools are not in bwrap; restricted mode confines them.
 - **Permission rules match from the start of the command** (prefix with `*` glob). A bare `--git-dir*` matches
   nothing. Every deny rule needs the full `Bash(git ...)` form plus a `Bash(git -C * ...)` twin, and
   `Bash(git -C *)` on the allowlist allows every git subcommand.
+
+### Restricted mode
+Every session starts with `--restricted --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch`
+(`agents.TOOLS`). `--settings` (tq's sandbox block) still applies. Measured on Claude Code 2.1.339, 2026-12-07
+(WSL2, bwrap, socat; `claude -p --output-format stream-json` init event, then a real `claude --bg` session with
+tq's flags and sandbox settings in a folder under `~/.tq/worktrees`, model haiku):
+- `--tools default` under `--restricted` drops Bash and WebFetch, so the list must be explicit. The explicit list
+  gives exactly the listed tools. `--strict-mcp-config` gives `mcp_servers: []`. Only builtin plugins stay.
+- `--restricted` works with `--bg`: the session starts and runs normally (fallback from the plan not needed).
+- Read tool on `~/probe-canary.txt` and `~/.bashrc`: refused ("outside <session>; --restricted confines the file
+  tools to the working directory"). Read on `/proc/self/status`: refused ("device or process file").
+- Bash `gh auth status` / `gh api user`: "not logged into any GitHub hosts" (`~/.config/gh` hidden by denyRead).
+  `curl https://api.github.com/user` and `git ls-remote https://github.com/<private repo>`: proxy 403,
+  `deny network-outbound`.
+- Write tool, `git -C repo add && git commit` in a repo below the session folder, and Edit of `.gitignore` ran in
+  `auto` mode without a human approval.
+- Write of `<session>/repo/.claude/settings.json` stopped at a permission prompt (session `blocked`, tq shows
+  `needs_user`): a planted project hook needs a person. Agents do not need to write settings files.
+- haiku itself refused some steps of a prompt that read like a credential probe (`gh api user`, Read of
+  `hosts.yml`); neutral wording ran them. The live test asserts that Bash ran at least once.
+- Without the sandbox and restricted mode (negative control of the live test), `gh api user` in Bash returned
+  the user's login.
 
 ### Resume and liveness
 - `claude --resume <short id>` does not resume: it opens the session picker ("No sessions match").
