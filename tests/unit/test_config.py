@@ -48,3 +48,15 @@ def test_shipped_example_has_new_denies():
 def test_config_without_agents_section_loads(env):
     (env / "config.yaml").write_text("service: {}\n")
     assert "agents" not in config.load()
+
+
+def load_net(env, sandbox):
+    (env / "config.yaml").write_text(yaml.safe_dump({"workflow": {"check_sandbox": sandbox}, "repos": [
+        {"name": "offline-repo", "path": "/x", "checks": ["true"], "check_network": False}]}))
+    return config.load()
+
+
+def test_check_network_false_needs_check_sandbox(env):
+    with pytest.raises(config.ConfigError, match="offline-repo"):
+        load_net(env, False)
+    assert load_net(env, True)

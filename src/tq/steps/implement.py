@@ -60,12 +60,12 @@ def start(db, cfg, task, run_id):
 BWRAP = ["bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"]
 
 
-def sandbox(cfg, binds):
+def sandbox(cfg, binds, net=True):
     """bwrap argv prefix that hides credentials from a check; binds = paths the check must still read and write."""
     db = config.db_path(cfg)
     hidden = [*config.CREDENTIAL_PATHS, config.path().parent, db, f"{db}-wal", f"{db}-shm", "/tmp", os.environ.get("XDG_RUNTIME_DIR"),
               *cfg.get("workflow", {}).get("check_hide", [])]
-    argv = BWRAP + ["--die-with-parent"]
+    argv = BWRAP + ["--die-with-parent"] + ([] if net else ["--unshare-net"])
     for h in filter(None, hidden):
         h = Path(h).expanduser()
         if h.exists():   # a missing mount target would be created in the real home
@@ -81,7 +81,8 @@ def probe_sandbox(cfg):
         return None
     if not shutil.which("bwrap"):
         return "bwrap not found"
-    r = subprocess.run(BWRAP + ["true"], capture_output=True, text=True)
+    offline = any(r.get("checks") and r.get("check_network", True) is False for r in config.repos(cfg).values())
+    r = subprocess.run(BWRAP + (["--unshare-net"] if offline else []) + ["true"], capture_output=True, text=True)
     return None if r.returncode == 0 else (r.stderr.strip() or f"bwrap exit {r.returncode}")[:300]
 
 
@@ -96,7 +97,7 @@ def run_checks(cfg, task, prs):
         if git.commits_ahead(path, base) == 0:
             return f"{repo_name}: no commits on the branch; commit your work"
         for cmd in repos[repo_name].get("checks", []):
-            argv = (sandbox(cfg, [path, repos[repo_name]["path"]]) + ["--chdir", str(path)] if on else []) + ["sh", "-c", cmd]
+            argv = (sandbox(cfg, [path, repos[repo_name]["path"]], repos[repo_name].get("check_network", True)) + ["--chdir", str(path)] if on else []) + ["sh", "-c", cmd]
             p = subprocess.Popen(argv, cwd=path, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
             try:

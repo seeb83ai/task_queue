@@ -1,4 +1,5 @@
 import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -226,6 +227,20 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
     if sandboxed:
         assert (home / ".git-credentials").read_text() == "secret"
         assert (next((env / "wt").rglob("written"), None)) is not None
+
+
+@pytest.mark.parametrize("check_network", [True, False])
+def test_checks_can_run_without_network(env, setup, fake_claude, check_network):
+    db, cfg, tid, fake = setup
+    if check_network and len(Path("/proc/net/dev").read_text().splitlines()) <= 3:
+        pytest.skip("host has only lo")
+    cfg["repos"][0]["check_network"] = check_network
+    cfg["repos"][0]["checks"] = ['test "$(tail -n +3 /proc/net/dev | wc -l)" -eq 1']
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    assert (store.get_task(db, tid)["state"] == "in_review") == (not check_network)
 
 
 def test_setsid_grandchild_does_not_hang_timeout(env, setup, fake_claude):

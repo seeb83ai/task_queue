@@ -191,4 +191,5 @@ repos:
   #   project: group/api
   #   default_branch: main
   #   checks: ["make lint", "make test"]
+  #   check_network: false     # checks run without network (bwrap --unshare-net); default true
   #   automerge: true          # overrides the instance default
