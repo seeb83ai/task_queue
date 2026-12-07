@@ -108,7 +108,11 @@ def poll(db, cfg, pr):
                                                    (pr["task_id"],)).fetchone():
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']} was closed by hand; retry or cancel")
         return
-    if st.sha is not None and st.sha != pr["head_sha"]:   # a push by a human, or an old row: decide next round
+    if st.sha is not None and st.sha != pr["head_sha"]:
+        # ticket #63: after our own push the platform can report the old SHA for a while; git is the authority
+        if pr["head_sha"] and git.remote_head(repo["path"], pr["branch"]) == pr["head_sha"]:
+            return                                      # platform is stale: wait for it
+        # a push by a human, or an old row: decide next round
         store.new_head(db, pr["id"], st.sha)
         db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
         return
