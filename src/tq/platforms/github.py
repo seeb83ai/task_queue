@@ -6,6 +6,7 @@ import httpx
 from tq import platforms
 from tq.models import Comment, PRStatus, Ticket
 
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # author_associations whose approval counts
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 
 
@@ -136,7 +137,7 @@ class GitHub:
         latest = {}
         for rv in self._get(f"/repos/{project}/pulls/{number}/reviews"):
             if rv["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-                latest[rv["user"]["login"]] = rv["state"]
+                latest[rv["user"]["login"]] = (rv["state"], rv.get("author_association"))
         owner, name = project.split("/", 1)
         threads = self._gql("""query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
             pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}""", owner=owner, name=name, n=number)
@@ -145,8 +146,8 @@ class GitHub:
         comments += [self._comment("r", c) for c in self._get(f"/repos/{project}/pulls/{number}/comments", **({"since": since} if since else {}))]
         return PRStatus(
             state="merged" if pr["merged"] else pr["state"], draft=pr["draft"], ci=ci,
-            approvals=sum(s == "APPROVED" for s in latest.values()),
-            changes_requested="CHANGES_REQUESTED" in latest.values(),
+            approvals=sum(s == "APPROVED" and a in TRUSTED for s, a in latest.values()),
+            changes_requested=any(s == "CHANGES_REQUESTED" for s, _ in latest.values()),
             open_threads=sum(not t["isResolved"] for t in nodes),
             behind=pr.get("mergeable_state") == "behind", conflict=pr.get("mergeable_state") == "dirty",
             new_comments=sorted((c for c in comments if not since or c.created_at >= since), key=lambda c: c.created_at),
