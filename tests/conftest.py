@@ -138,6 +138,23 @@ def fake_claude(env, monkeypatch):
     return Fake()
 
 
+def bwrap_works():
+    """Nested sandboxes (a CI job, a tq agent session) cannot create namespaces."""
+    from tq.steps import implement
+    return subprocess.run(implement.BWRAP + ["true"], capture_output=True).returncode == 0
+
+
+@pytest.fixture(autouse=True)
+def checks_without_bwrap(monkeypatch):
+    """Where bwrap cannot run, run the repo checks unsandboxed; tests of the sandbox itself skip."""
+    from tq.steps import implement
+    if bwrap_works():
+        return
+    real = implement.run_checks
+    monkeypatch.setattr(implement, "run_checks", lambda cfg, *a: real(
+        {**cfg, "workflow": {**cfg.get("workflow", {}), "check_sandbox": False}}, *a))
+
+
 @pytest.fixture
 def cfg(env, repo):
     """Minimal config with one repo; also written to TQ_CONFIG for agent-side `tq` calls."""

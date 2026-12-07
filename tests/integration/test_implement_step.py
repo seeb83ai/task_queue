@@ -9,7 +9,7 @@ from tq.platforms.fake import Fake
 from tq.steps import implement
 from tq.steps.common import WAITING
 
-from conftest import git as sh
+from conftest import bwrap_works, git as sh
 
 PLAN = """---
 prs:
@@ -215,6 +215,8 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("TQ_CFG_DIR", str(env))
     monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    if sandboxed and not bwrap_works():
+        pytest.skip("bwrap cannot create namespaces here")
     cfg["workflow"]["check_sandbox"] = sandboxed
     cfg["repos"][0]["checks"] = [LEAK_CHECK]
     fake_claude.behave(COMMIT_OK)
@@ -228,6 +230,7 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
         assert (next((env / "wt").rglob("written"), None)) is not None
 
 
+@pytest.mark.skipif(not bwrap_works(), reason="bwrap cannot create namespaces here")
 def test_setsid_grandchild_does_not_hang_timeout(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     cfg["workflow"]["check_timeout"] = 1
