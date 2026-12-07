@@ -1,4 +1,6 @@
 """Shared step logic: session watching, prompts, tracker events."""
+import logging
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from string import Template
 
@@ -6,6 +8,7 @@ from tq import platforms, store, usage
 
 WAITING = "waiting for you: claude attach "
 MAX_FAILURES = 2
+log = logging.getLogger("tq")
 
 
 def db_file(db):
@@ -57,3 +60,31 @@ def may_start(db, cfg):
     u = usage.usage()
     limit = cfg.get("limits", {}).get("stop_new_sessions_at_pct", 90)
     return not (u and max(u.session_pct, u.weekly_pct) >= limit)
+
+
+def guarded(db, cfg, kind, item_id, task_id, fn, *args):
+    """Run fn(*args) for one item of a tick. A failure never stops the tick:
+    error on the task, backoff, attention at the cap. Skips items in backoff or at the cap.
+    Returns fn's result, None when skipped or failed."""
+    key = (kind, str(item_id))
+    row = db.execute("SELECT count, next_at, error FROM failures WHERE kind=? AND item_id=?", key).fetchone()
+    cap = cfg.get("workflow", {}).get("item_retries", 5)
+    if row and (row[0] >= cap or row[1] > store.now()):
+        return
+    try:
+        result = fn(*args)
+    except Exception as e:  # noqa: BLE001 – one item must not stop the others
+        count = (row[0] if row else 0) + 1
+        # ponytail: fixed backoff 60 s doubling up to 1 h; make it configurable if a platform needs other timing
+        next_at = (datetime.now(UTC) + timedelta(seconds=min(60 * 2 ** (count - 1), 3600))).isoformat(timespec="seconds")
+        error = f"{kind} {item_id} failed {count}x: {e}"[:500]
+        db.execute("INSERT OR REPLACE INTO failures VALUES (?, ?, ?, ?, ?, ?)", (*key, task_id, count, next_at, error))
+        log.warning("%s", error)
+        if task_id is not None:
+            store.update_task(db, task_id, error=error, **({"attention": error} if count >= cap else {}))
+        return
+    if row:
+        db.execute("DELETE FROM failures WHERE kind=? AND item_id=?", key)
+        if task_id is not None:
+            db.execute("UPDATE tasks SET error=NULL WHERE id=? AND error=?", (task_id, row[2]))
+    return result

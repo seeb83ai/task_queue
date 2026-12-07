@@ -4,7 +4,7 @@ import shutil
 
 from tq import config, git, platforms, store
 from tq.steps import watch
-from tq.steps.common import emit
+from tq.steps.common import emit, guarded
 from tq.steps.implement import blocked
 
 
@@ -16,14 +16,14 @@ def merge_ready(db, cfg):
     for pr in db.execute("""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
                             WHERE p.state='mergeable' AND p.merge_requested_at IS NULL AND t.attention IS NULL
                             ORDER BY p.id""").fetchall():
-        repo = config.repos(cfg)[pr["repo"]]
-        if not setting(cfg, repo, "automerge", False) or blocked(db, pr["task_id"]):
-            continue
-        siblings = dict(db.execute("SELECT key, state FROM prs WHERE task_id=?", (pr["task_id"],)).fetchall())
-        if any(siblings.get(k) != "merged" for k in json.loads(pr["depends_on"])):
-            continue
-        native = setting(cfg, repo, "merge_via", "native") == "native"
         try:
+            repo = config.repos(cfg)[pr["repo"]]
+            if not setting(cfg, repo, "automerge", False) or blocked(db, pr["task_id"]):
+                continue
+            siblings = dict(db.execute("SELECT key, state FROM prs WHERE task_id=?", (pr["task_id"],)).fetchall())
+            if any(siblings.get(k) != "merged" for k in json.loads(pr["depends_on"])):
+                continue
+            native = setting(cfg, repo, "merge_via", "native") == "native"
             merged = platforms.get(cfg, repo["instance"]).merge(repo.get("project", pr["repo"]), pr["number"],
                                                                 setting(cfg, repo, "merge_method", "squash"), native)
         except Exception as e:  # noqa: BLE001 – show it on the task instead of failing the step every tick
@@ -33,15 +33,33 @@ def merge_ready(db, cfg):
                    (store.now(), "merged" if merged else "mergeable", pr["id"]))
 
 
+def cleanup_pr(cfg, pr):
+    repo = config.repos(cfg)[pr["repo"]]
+    wt = config.worktree(cfg, pr["branch"], pr["repo"])
+    if wt.exists():
+        git.remove(repo["path"], wt)
+        git.delete_branch(repo["path"], pr["branch"])
+        if not any(p.is_dir() for p in wt.parent.iterdir()):   # last repo of the session
+            shutil.rmtree(wt.parent, ignore_errors=True)
+
+
 def cleanup(db, cfg):
     for pr in db.execute("SELECT * FROM prs WHERE state='merged' AND branch IS NOT NULL").fetchall():
-        repo = config.repos(cfg)[pr["repo"]]
-        wt = config.worktree(cfg, pr["branch"], pr["repo"])
-        if wt.exists():
-            git.remove(repo["path"], wt)
-            git.delete_branch(repo["path"], pr["branch"])
-            if not any(p.is_dir() for p in wt.parent.iterdir()):   # last repo of the session
-                shutil.rmtree(wt.parent, ignore_errors=True)
+        guarded(db, cfg, "cleanup", pr["id"], pr["task_id"], cleanup_pr, cfg, pr)
+
+
+def complete_task(db, cfg, task):
+    """True if the task became done."""
+    prs = [r[0] for r in db.execute("SELECT state FROM prs WHERE task_id=? AND state!='closed'", (task["id"],))]
+    kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (task["id"],))]
+    if not (prs or kids) or (task["state"] == "approved" and prs):
+        return False
+    if all(s == "merged" for s in prs) and all(s == "done" for s in kids):
+        store.transition(db, task["id"], "done")
+        emit(db, cfg, dict(task), "done")
+        rebase_dependents(db, cfg, task["id"])
+        return True
+    return False
 
 
 def complete(db, cfg):
@@ -51,15 +69,7 @@ def complete(db, cfg):
         changed = False
         for task in db.execute("""SELECT * FROM tasks WHERE kind='task'
                                   AND state IN ('approved','in_review','mergeable')""").fetchall():
-            prs = [r[0] for r in db.execute("SELECT state FROM prs WHERE task_id=? AND state!='closed'", (task["id"],))]
-            kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (task["id"],))]
-            if not (prs or kids) or (task["state"] == "approved" and prs):
-                continue
-            if all(s == "merged" for s in prs) and all(s == "done" for s in kids):
-                store.transition(db, task["id"], "done")
-                emit(db, cfg, dict(task), "done")
-                rebase_dependents(db, cfg, task["id"])
-                changed = True
+            changed |= bool(guarded(db, cfg, "complete", task["id"], task["id"], complete_task, db, cfg, task))
 
 
 def rebase_dependents(db, cfg, task_id):
@@ -67,7 +77,8 @@ def rebase_dependents(db, cfg, task_id):
     for pr in db.execute("""SELECT p.* FROM prs p JOIN deps d ON d.task_id=p.task_id JOIN tasks t ON t.id=p.task_id
                             WHERE d.blocked_by_id=? AND t.state IN ('in_review','mergeable')
                             AND p.state IN ('draft','ready','mergeable')""", (task_id,)).fetchall():
-        watch.rebase(db, cfg, dict(pr), config.repos(cfg)[pr["repo"]], max_rounds)
+        guarded(db, cfg, "rebase", pr["id"], pr["task_id"],
+                lambda pr: watch.rebase(db, cfg, pr, config.repos(cfg)[pr["repo"]], max_rounds), dict(pr))
 
 
 def tick(db, cfg):

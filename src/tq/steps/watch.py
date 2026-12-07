@@ -1,7 +1,7 @@
 """Step 4: poll tracked PRs; mark ready, start fix agents, track mergeability. Only PRs from the prs table."""
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, may_start, notes, render, watch
+from tq.steps.common import db_file, guarded, may_start, notes, render, watch
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -130,14 +130,18 @@ def wanted(db, instance, inst, c):
     return not c.is_bot or c.author in inst.get("bot_allowlist", [])
 
 
+def post_reply(db, cfg, r):
+    repo = config.repos(cfg)[r["repo"]]
+    posted = platforms.get(cfg, repo["instance"]).reply(repo.get("project", r["repo"]), r["number"],
+                                                        r["comment_id"], r["text"])
+    db.execute("INSERT OR IGNORE INTO posted_comments VALUES (?, ?)", (repo["instance"], posted))
+    db.execute("UPDATE replies SET posted_id=? WHERE id=?", (posted, r["id"]))
+
+
 def post_replies(db, cfg):
-    for r in db.execute("""SELECT r.id, r.comment_id, r.text, p.repo, p.number FROM replies r
+    for r in db.execute("""SELECT r.id, r.comment_id, r.text, p.repo, p.number, p.task_id FROM replies r
                            JOIN prs p ON p.id=r.pr_id WHERE r.posted_id IS NULL ORDER BY r.id""").fetchall():
-        repo = config.repos(cfg)[r["repo"]]
-        posted = platforms.get(cfg, repo["instance"]).reply(repo.get("project", r["repo"]), r["number"],
-                                                            r["comment_id"], r["text"])
-        db.execute("INSERT OR IGNORE INTO posted_comments VALUES (?, ?)", (repo["instance"], posted))
-        db.execute("UPDATE replies SET posted_id=? WHERE id=?", (posted, r["id"]))
+        guarded(db, cfg, "reply", r["id"], r["task_id"], post_reply, db, cfg, r)
 
 
 def free_review_slots(db, cfg):
@@ -163,15 +167,16 @@ def runs_tick(db, cfg):
     sessions = agents.list_sessions() if running else {}
     for run in running:
         if run["session_id"]:
-            watch(db, run, agents.status(run["session_id"], sessions))
+            guarded(db, cfg, "session", run["id"], run["task_id"],
+                    lambda run: watch(db, run, agents.status(run["session_id"], sessions)), run)
     post_replies(db, cfg)
     for run in db.execute(f"SELECT * FROM runs WHERE result='done' AND role IN {FIX_ROLES}").fetchall():
-        finish_fix(db, cfg, dict(run))
+        guarded(db, cfg, "finish", run["id"], run["task_id"], finish_fix, db, cfg, dict(run))
 
 
 def tick(db, cfg):
     """Slow part (poll_interval_s): poll every tracked PR."""
     runs_tick(db, cfg)
     for pr in db.execute(f"SELECT * FROM prs WHERE state IN {ACTIVE} AND number IS NOT NULL ORDER BY id").fetchall():
-        poll(db, cfg, dict(pr))
+        guarded(db, cfg, "poll", pr["id"], pr["task_id"], poll, db, cfg, dict(pr))
     update_task_states(db)

@@ -1,0 +1,227 @@
+"""One failing item (PR, run, reply, ticket, merged PR, task) must not stop the other items of the same tick."""
+import pytest
+
+from tq import actions, agents, git, store
+from tq.platforms.fake import Fake
+from tq.platforms.files import Files
+from tq.steps import merge, sync, watch
+
+from conftest import git as sh
+
+PLAN = "---\nprs: []\n---\n## Spec\nS\n## PR api\nP\n"
+
+
+def fail_on(monkeypatch, owner, name, bad):
+    """Patch owner.name to raise when `bad(*args)` is true; returns the list of call args."""
+    orig, calls = getattr(owner, name), []
+
+    def f(*a, **kw):
+        calls.append(a)
+        if bad(*a):
+            raise RuntimeError(f"{name} 403 forbidden")
+        return orig(*a, **kw)
+    monkeypatch.setattr(owner, name, f)
+    return calls
+
+
+def rewind(db):
+    db.execute("UPDATE failures SET next_at='2000-01-01T00:00:00+00:00'")
+
+
+@pytest.fixture
+def prs(env, cfg, repo):
+    """Factory: a task in review with one open draft PR on the fake platform."""
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake"), "required_approvals": 1}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
+    db = store.connect(env / "tq.db")
+    fake = Fake("fake", cfg["instances"]["fake"])
+
+    def make(title):
+        tid = store.add_task(db, title=title, source="user", state="in_review", plan_md=PLAN)
+        branch = f"tq/t{tid}"
+        wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
+        sh("commit", "--allow-empty", "-qm", title, cwd=wt)
+        git.push(repo, wt, branch)
+        number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=True)
+        fake.set_pr(number, ci="green")
+        pid = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, ?, ?, 'draft')",
+                         (tid, branch, number, url)).lastrowid
+        return tid, pid, wt
+
+    return db, cfg, fake, make
+
+
+def pr_state(db, pid):
+    return db.execute("SELECT state FROM prs WHERE id=?", (pid,)).fetchone()[0]
+
+
+def test_failing_poll_does_not_stop_other_prs(prs, monkeypatch):
+    db, cfg, fake, make = prs
+    (t1, _, _), (_, p2, _) = make("One"), make("Two")
+    fail_on(monkeypatch, Fake, "status", lambda self, project, number, since: number == 1)
+    watch.tick(db, cfg)
+    assert pr_state(db, p2) == "ready"
+    task = store.get_task(db, t1)
+    assert "poll" in task["error"] and "403" in task["error"] and task["attention"] is None
+
+
+def test_failing_item_backs_off(prs, monkeypatch):
+    db, cfg, fake, make = prs
+    make("One")
+    calls = fail_on(monkeypatch, Fake, "status", lambda *a: True)
+    watch.tick(db, cfg)
+    watch.tick(db, cfg)
+    assert len(calls) == 1
+
+
+def test_cap_needs_user_until_retry(prs, monkeypatch):
+    db, cfg, fake, make = prs
+    cfg["workflow"] = {"item_retries": 2}
+    tid, pid, _ = make("One")
+    broken = [True]
+    calls = fail_on(monkeypatch, Fake, "status", lambda *a: broken[0])
+    watch.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None
+    rewind(db)
+    watch.tick(db, cfg)
+    assert "failed 2x" in store.get_task(db, tid)["attention"]
+    rewind(db)
+    watch.tick(db, cfg)
+    assert len(calls) == 2                       # capped: no API call
+    actions.retry(db, tid)
+    assert db.execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
+    broken[0] = False
+    watch.tick(db, cfg)
+    assert len(calls) == 3 and pr_state(db, pid) == "ready"
+
+
+def test_success_clears_failure_and_error(prs, monkeypatch):
+    db, cfg, fake, make = prs
+    tid, pid, _ = make("One")
+    broken = [True]
+    fail_on(monkeypatch, Fake, "status", lambda *a: broken[0])
+    watch.tick(db, cfg)
+    assert store.get_task(db, tid)["error"]
+    broken[0] = False
+    rewind(db)
+    watch.tick(db, cfg)
+    assert db.execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
+    assert store.get_task(db, tid)["error"] is None and pr_state(db, pid) == "ready"
+
+
+def test_failing_reply_does_not_stop_other_replies_or_fixes(prs, fake_claude, monkeypatch):
+    db, cfg, fake, make = prs
+    tid, pid, _ = make("One")
+    for cid in ("r:1", "r:2"):
+        db.execute("INSERT INTO replies (pr_id, comment_id, text) VALUES (?, ?, 'thanks')", (pid, cid))
+    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (?, ?, 'fix_ci', 'abc', 'x', 'done')",
+               (tid, pid))
+    fail_on(monkeypatch, Fake, "reply", lambda self, project, number, cid, text: cid == "r:1")
+    watch.runs_tick(db, cfg)
+    assert fake.prs()[0]["replies"] == [{"to": "r:2", "text": "thanks"}]
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1
+    assert "reply" in store.get_task(db, tid)["error"]
+
+
+def test_failing_session_status_does_not_stop_other_runs(prs, fake_claude, monkeypatch):
+    db, cfg, fake, make = prs
+    (t1, p1, _), (t2, p2, _) = make("One"), make("Two")
+    runs = [store.start_pr_run(db, t, p, "fix_ci") for t, p in ((t1, p1), (t2, p2))]
+    for run in runs:
+        store.update_run(db, run, session_id=f"s{run}")
+    fail_on(monkeypatch, agents, "status", lambda sid, sessions: sid == f"s{runs[0]}")
+    watch.runs_tick(db, cfg)
+    result = {r["id"]: r["result"] for r in store.list_table(db, "runs")}
+    assert result == {runs[0]: "running", runs[1]: "failed"}     # s2 is unknown to claude: exited
+    assert "session" in store.get_task(db, t1)["error"]
+
+
+def test_failing_finish_does_not_stop_other_runs(prs, fake_claude, monkeypatch):
+    db, cfg, fake, make = prs
+    (t1, p1, _), (t2, p2, _) = make("One"), make("Two")
+    for tid, pid in ((t1, p1), (t2, p2)):
+        db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (?, ?, 'fix_ci', ?, 'x', 'done')",
+                   (tid, pid, f"s{tid}"))
+    fail_on(monkeypatch, git, "push", lambda repo, wt, branch, **kw: branch == f"tq/t{t1}")
+    watch.runs_tick(db, cfg)
+    rounds = {r["id"]: r["fix_rounds"] for r in store.list_table(db, "prs")}
+    assert rounds == {p1: 0, p2: 1}
+    assert "finish" in store.get_task(db, t1)["error"]
+
+
+def test_failing_ticket_does_not_stop_sync(env, cfg, monkeypatch):
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets"), "import": True, "user": "me"}
+    db = store.connect(env / "tq.db")
+    tracker = Files("files", cfg["instances"]["files"])
+    ref = tracker.create("Existing", "b")
+    t = tracker.fetch(ref)
+    tid = store.add_task(db, title=t.title, body=t.body, source="user", state="new", instance="files",
+                         ext_ref=ref, content_hash=t.content_hash)
+    path = env / "tickets" / "existing.md"
+    path.write_text(path.read_text().replace("status: new", "status: new\npriority: P0"))
+    bad, good = tracker.create("Bad", "b"), tracker.create("Good", "b")
+    fail_on(monkeypatch, actions, "import_ticket", lambda db, cfg, name, ref, **kw: ref == bad)
+    sync.tick(db, cfg)
+    refs = {t["ext_ref"] for t in store.list_tasks(db)}
+    assert good in refs and bad not in refs
+    assert store.get_task(db, tid)["priority"] == "P0"
+
+
+@pytest.fixture
+def merges(env, cfg, repo):
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake"), "automerge": True,
+                                "merge_via": "service", "merge_method": "squash"}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api"}
+    db = store.connect(env / "tq.db")
+    fake = Fake("fake", cfg["instances"]["fake"])
+
+    def make(title, state="mergeable", task_state="mergeable"):
+        tid = store.add_task(db, title=title, source="user", state=task_state)
+        branch = f"tq/m{tid}"
+        wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
+        sh("commit", "--allow-empty", "-qm", title, cwd=wt)
+        git.push(repo, wt, branch)
+        number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=False)
+        fake.set_pr(number, ci="green", approvals=1)
+        db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, ?, ?, ?)",
+                   (tid, branch, number, url, state))
+        return tid, wt
+
+    return db, cfg, make
+
+
+def test_failing_cleanup_does_not_stop_complete(merges, monkeypatch):
+    db, cfg, make = merges
+    (t1, wt1), (t2, wt2) = make("One"), make("Two")
+    fail_on(monkeypatch, git, "remove", lambda repo, wt: wt == wt1)
+    merge.tick(db, cfg)
+    assert [store.get_task(db, t)["state"] for t in (t1, t2)] == ["done", "done"]
+    assert wt1.exists() and not wt2.exists()
+    assert "cleanup" in store.get_task(db, t1)["error"]
+
+
+def test_failing_dependent_rebase_does_not_stop_others(merges, repo, monkeypatch):
+    db, cfg, make = merges
+    blocker, _ = make("Blocker")
+    d1, wt1 = make("Dep one", state="ready", task_state="in_review")
+    d2, _ = make("Dep two", state="ready", task_state="in_review")
+    for d in (d1, d2):
+        db.execute("INSERT INTO deps VALUES (?, ?)", (d, blocker))
+    sh("checkout", "-q", "main", cwd=repo)
+    (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "merged blocker", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+    fail_on(monkeypatch, git, "rebase", lambda repo, wt, onto: wt == wt1)
+    merge.tick(db, cfg)
+    sh("fetch", "-q", cwd=repo)
+    assert "merged blocker" in sh("log", "--format=%s", f"origin/tq/m{d2}", cwd=repo)
+    assert store.get_task(db, blocker)["state"] == "done"
+    assert "rebase" in store.get_task(db, d1)["error"]
+
+
+def test_removed_repo_does_not_stop_other_merges(merges):
+    db, cfg, make = merges
+    (t1, _), (t2, _) = make("One"), make("Two")
+    db.execute("UPDATE prs SET repo='gone' WHERE task_id=?", (t1,))
+    merge.tick(db, cfg)
+    assert "gone" in store.get_task(db, t1)["attention"]
+    assert store.get_task(db, t2)["state"] == "done"

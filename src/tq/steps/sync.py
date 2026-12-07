@@ -3,6 +3,7 @@ import logging
 
 from tq import actions, platforms, store
 from tq.steps import plan, watch
+from tq.steps.common import guarded
 
 log = logging.getLogger("tq")
 CLAIMED = ("implementing", "in_review", "mergeable")
@@ -80,11 +81,11 @@ def tick(db, cfg):
             continue
         for ref in refs:
             if not db.execute("SELECT 1 FROM tasks WHERE instance=? AND ext_ref=?", (name, ref)).fetchone():
-                actions.import_ticket(db, cfg, name, ref, source=f"import:{name}", state="new")
+                try:
+                    actions.import_ticket(db, cfg, name, ref, source=f"import:{name}", state="new")
+                except Exception as e:  # noqa: BLE001 – one broken ticket must not stop the others; no task yet
+                    log.warning("import of %s on %s failed: %s", ref, name, e)
     store.update_epics(db, cfg)
     open_states = tuple(set(store.STATES) - store.TERMINAL)
     for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states}").fetchall():
-        try:
-            refresh(db, cfg, dict(task))
-        except Exception as e:  # noqa: BLE001
-            store.update_task(db, task["id"], error=f"sync: {e}"[:500])
+        guarded(db, cfg, "refresh", task["id"], task["id"], refresh, db, cfg, dict(task))
