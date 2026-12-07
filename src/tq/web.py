@@ -47,7 +47,8 @@ def state(db, cfg, u):
             "paused": bool(store.get_meta(db, "paused")),
             "retries": ((cfg or {}).get("recovery") or {}).get("retries", 3),
             "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
-                       for step, roles in STEP_ROLES.items()},
+                       for step, roles in STEP_ROLES.items()}
+            | {"runs/24 h": list(common.daily_runs(db, cfg or {}))},
             "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct},
             "throttled": common.start_blocker(db, cfg or {}, usage_age=math.inf)}   # the caller just filled the usage cache
 

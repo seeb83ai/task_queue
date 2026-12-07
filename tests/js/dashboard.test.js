@@ -67,6 +67,10 @@ test("limits text", () => {
   assert.equal(limitsText({ limits: { plan: [1, 2], implement: [3, 5] } }), "plan 1/2 · implement 3/5");
 });
 
+test("limits text shows the daily run cap", () => {
+  assert.equal(limitsText({ limits: { plan: [0, 2], "runs/24 h": [12, 40] } }), "plan 0/2 · runs/24 h 12/40");
+});
+
 test("limits text says why no new session starts", () => {
   assert.equal(limitsText({ limits: { plan: [0, 2] }, throttled: "152 runs in 24 h" }),
     "plan 0/2 · no new sessions: 152 runs in 24 h");

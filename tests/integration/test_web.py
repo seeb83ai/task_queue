@@ -136,6 +136,7 @@ def test_global_pause(server):
 def test_state_has_limits_and_usage(server):
     data = json.loads(get(server + "/api/state")[2])
     assert data["limits"]["implement"] == [0, 5]
+    assert data["limits"]["runs/24 h"] == [0, 40]
     assert data["usage"] == {"session_pct": 0.0, "weekly_pct": 0.0} and data["throttled"] is None
     assert data["retries"] == 3
 

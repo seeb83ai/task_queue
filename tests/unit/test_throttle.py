@@ -81,10 +81,12 @@ def test_daily_run_cap(db):
     cfg = {"limits": {"max_runs_per_day": 3}}
     _runs(db, 1, (datetime.now(UTC) - timedelta(hours=25)).isoformat(timespec="seconds"))
     _runs(db, 2)
+    assert common.daily_runs(db, cfg) == (2, 3)
     assert common.may_start(db, cfg) is True
     _runs(db, 1)
     assert common.may_start(db, cfg) is False
     assert common.start_blocker(db, cfg) == "3 runs in 24 h"
+    assert common.daily_runs(db, cfg) == (3, 3)
 
 
 def test_task_run_cap(db):

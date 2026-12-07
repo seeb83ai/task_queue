@@ -139,11 +139,17 @@ def start_blocker(db, cfg, usage_age=60):
             return "usage unknown"
     elif (pct := max(u.session_pct, u.weekly_pct)) >= limits.get("stop_new_sessions_at_pct", 90):
         return f"usage {pct:g} %"
-    since = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
-    runs = db.execute("SELECT COUNT(*) FROM runs WHERE started_at > ?", (since,)).fetchone()[0]
-    if runs >= limits.get("max_runs_per_day", 40):
+    runs, cap = daily_runs(db, cfg)
+    if runs >= cap:
         return f"{runs} runs in 24 h"
     return None
+
+
+def daily_runs(db, cfg):
+    """(runs started in the last 24 h, limits.max_runs_per_day)."""
+    since = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
+    runs = db.execute("SELECT COUNT(*) FROM runs WHERE started_at > ?", (since,)).fetchone()[0]
+    return runs, cfg.get("limits", {}).get("max_runs_per_day", 40)
 
 
 def may_start(db, cfg):
