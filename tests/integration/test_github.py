@@ -152,7 +152,7 @@ def test_status_merged_and_conflict(gh):
     g, m = gh
     pr_routes(m, merged=True, mergeable_state="dirty")
     s = g.status("acme/api", 9, None)
-    assert s.state == "merged" and s.conflict
+    assert s.state == "merged" and s.conflict and s.sha == "abc"
 
 
 def test_mark_ready_and_native_merge_use_graphql(gh):
@@ -160,10 +160,11 @@ def test_mark_ready_and_native_merge_use_graphql(gh):
     m.get("/repos/acme/api/pulls/9").respond(json={"node_id": "PR_9"})
     gql = m.post("/graphql").respond(json={"data": {}})
     g.mark_ready("acme/api", 9)
-    g.merge("acme/api", 9, "squash", native=True)
+    g.merge("acme/api", 9, "squash", native=True, sha="abc")
     q1, q2 = (json.loads(c.request.content) for c in gql.calls)
     assert "markPullRequestReadyForReview" in q1["query"] and q1["variables"] == {"id": "PR_9"}
-    assert "enablePullRequestAutoMerge" in q2["query"] and q2["variables"] == {"id": "PR_9", "method": "SQUASH"}
+    assert "enablePullRequestAutoMerge" in q2["query"] and "expectedHeadOid:$sha" in q2["query"]
+    assert q2["variables"] == {"id": "PR_9", "method": "SQUASH", "sha": "abc"}
 
 
 def test_graphql_errors_raise(gh):
@@ -177,8 +178,8 @@ def test_graphql_errors_raise(gh):
 def test_service_merge(gh):
     g, m = gh
     r = m.put("/repos/acme/api/pulls/9/merge").respond(200, json={"merged": True})
-    g.merge("acme/api", 9, "rebase", native=False)
-    assert json.loads(r.calls[0].request.content) == {"merge_method": "rebase"}
+    g.merge("acme/api", 9, "rebase", native=False, sha="abc")
+    assert json.loads(r.calls[0].request.content) == {"merge_method": "rebase", "sha": "abc"}
 
 
 def test_ci_log_tails_failed_jobs(gh):
@@ -222,8 +223,8 @@ def test_native_merge_falls_back_to_direct_merge(gh, error):
     m.get("/repos/acme/api/pulls/9").respond(json={"node_id": "PR_9"})
     m.post("/graphql").respond(json={"errors": [{"message": error}]})
     r = m.put("/repos/acme/api/pulls/9/merge").respond(200, json={"merged": True})
-    assert g.merge("acme/api", 9, "squash", native=True) is True
-    assert json.loads(r.calls[0].request.content) == {"merge_method": "squash"}
+    assert g.merge("acme/api", 9, "squash", native=True, sha="abc") is True
+    assert json.loads(r.calls[0].request.content) == {"merge_method": "squash", "sha": "abc"}
 
 
 def test_me_equals_fetch_assignee_for_same_user(gh):

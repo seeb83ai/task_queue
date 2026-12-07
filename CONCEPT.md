@@ -139,7 +139,8 @@ Watches only PRs from the `prs` table.
 - At most `fix_rounds_per_pr`, then `needs_user`.
 
 ### 5. Merge (deterministic, optional)
-- Conditions: `automerge` (repo, otherwise the instance), CI green on head, `required_approvals`, no open threads, not blocked, up to date (otherwise rebase + CI), and the `depends_on` order.
+- Conditions: `automerge` (repo, otherwise the instance), CI green on the head SHA tq checked (`none` is pending for `ci_none_grace_s`, then needs_user), `required_approvals`, no open threads, not blocked, up to date (otherwise rebase + CI), and the `depends_on` order.
+- Every push records the new head SHA from local git, clears CI and sets a `mergeable` PR back to `ready`. Before the merge, tq reads the status again and sends the expected SHA to the platform.
 - `merge_via: native` sets the VCS auto-merge flag. `service` makes tq merge itself. `merge_method` comes from the instance or repo.
 - Without automerge the user merges, and the service detects it when it polls.
 - After the merge: delete the branch, remove the worktree, and set the task to `done` if it is complete. Dependent tasks are unblocked, and their existing worktrees are rebased.

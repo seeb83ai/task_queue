@@ -78,7 +78,7 @@ def open_prs(db, cfg, task, prs):
         if pr["number"]:
             continue
         r = repos[pr["repo"]]
-        git.push(r["path"], paths[pr["repo"]], name, force=True)
+        store.new_head(db, pr["id"], git.push(r["path"], paths[pr["repo"]], name, force=True))
         vcs = platforms.get(cfg, r.get("instance"))
         title = task["title"] + (f" [{pr['key']}]" if len(prs) > 1 else "")
         body = (f"Closes {task['ext_ref']}\n\n" if task["ext_ref"] else "") + (sections.get(f"PR {pr['key']}") or subtask)

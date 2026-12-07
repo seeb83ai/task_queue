@@ -23,7 +23,9 @@ def update(fn):
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = json.loads(db.read_text()) if db.exists() else {}
         result = fn(data)
-        db.write_text(json.dumps(data))
+        tmp = db.with_suffix(".tmp")            # atomic: readers (conftest) take no lock
+        tmp.write_text(json.dumps(data))
+        tmp.replace(db)
         return result
 
 

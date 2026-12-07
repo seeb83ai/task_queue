@@ -76,6 +76,8 @@ CREATE TABLE prs (
   depends_on TEXT NOT NULL DEFAULT '[]',   -- JSON list of sibling keys
   last_seen_comment TEXT,                  -- inclusive cursor for new comments; handled ones are deduped by id via runs.comment_ids
   fix_rounds INTEGER NOT NULL DEFAULT 0,
+  head_sha TEXT,                           -- the commit that state and ci refer to
+  head_sha_at TEXT,                        -- when head_sha became the head (starts the no-CI grace period)
   UNIQUE (task_id, key)
 );
 CREATE TABLE runs (
@@ -214,7 +216,7 @@ Ref formats for `tq add`: `PROJ-123` (Jira, the project key must be configured),
 @dataclass class PRStatus: state: Literal["open","merged","closed"]; draft: bool
                           ci: Literal["none","pending","green","red"]; approvals: int
                           changes_requested: bool; open_threads: int; behind: bool; conflict: bool
-                          new_comments: list[Comment]
+                          new_comments: list[Comment]; sha: str | None   # head commit
 
 # platforms: Tracker (GitHub, GitLab, Jira, Files, Fake)
 class Tracker(Protocol):
@@ -231,7 +233,7 @@ class Vcs(Protocol):
     def ci_log(self, repo, number, max_lines=200) -> str            # failed jobs only, tail
     def reply(self, repo, number, comment_id, text) -> str          # returns posted comment id
     def mark_ready(self, repo, number) -> None
-    def merge(self, repo, number, method, native: bool) -> None
+    def merge(self, repo, number, method, native: bool, sha: str) -> bool   # the platform refuses if the head is not sha
 
 # git.py
 def worktree(repo: Repo, branch: str, base: str | None = None, detached=False) -> Path

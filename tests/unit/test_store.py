@@ -56,3 +56,4 @@ def test_schema_is_migrated_once(tmp_path):
     store.connect(tmp_path / "t.db")
     db = store.connect(tmp_path / "t.db")  # second open must not fail
     assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(len(store.MIGRATIONS))
+    assert {"head_sha", "head_sha_at"} <= {r[1] for r in db.execute("PRAGMA table_info(prs)")}

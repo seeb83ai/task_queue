@@ -24,9 +24,10 @@ def setup(env, cfg, repo):
         sh("commit", "--allow-empty", "-qm", title, cwd=wt)
         git.push(repo, wt, branch)
         number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=False)
-        fake.set_pr(number, ci="green", approvals=1)
-        db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state, depends_on) VALUES (?,?,?,?,?,?,?,?)",
-                   (tid, key, "api", branch, number, url, state, depends_on))
+        sha = sh("rev-parse", "HEAD", cwd=wt)
+        fake.set_pr(number, ci="green", approvals=1, sha=sha)
+        db.execute("""INSERT INTO prs (task_id, key, repo, branch, number, url, state, depends_on, head_sha, head_sha_at)
+                      VALUES (?,?,?,?,?,?,?,?,?,?)""", (tid, key, "api", branch, number, url, state, depends_on, sha, store.now()))
         return tid, wt
 
     return db, cfg, fake, task_with_pr
@@ -35,8 +36,9 @@ def setup(env, cfg, repo):
 def test_service_merge_completes_task(setup, repo):
     db, cfg, fake, task_with_pr = setup
     tid, wt = task_with_pr("Ship it")
+    sha = sh("rev-parse", "HEAD", cwd=wt)
     merge.tick(db, cfg)
-    assert fake.prs()[0]["merge_requested"] == {"method": "squash", "native": False}
+    assert fake.prs()[0]["merge_requested"] == {"method": "squash", "native": False, "sha": sha}
     assert store.list_table(db, "prs")[0]["state"] == "merged"
     task = store.get_task(db, tid)
     assert task["state"] == "done" and fake.fetch(task["ext_ref"]).status == "done"
@@ -174,6 +176,52 @@ def test_other_http_errors_need_user_at_once(setup, monkeypatch):
     refusing(monkeypatch, fake, 500)
     merge.tick(db, cfg)
     assert "refused" in store.get_task(db, tid)["attention"]
+
+
+def head(repo, branch):
+    sh("fetch", "-q", cwd=repo)
+    return sh("rev-parse", f"origin/{branch}", cwd=repo)
+
+
+def test_push_after_mergeable_waits_for_ci_on_new_head(setup, repo):
+    db, cfg, fake, task_with_pr = setup
+    tid, wt = task_with_pr("Pushed late")
+    branch = f"tq/api-{tid}"
+    sh("checkout", "-q", "main", cwd=repo)
+    (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "on main", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+    fake.set_pr(1, behind=True)
+    watch.tick(db, cfg)                                  # rebase + force push
+    new = head(repo, branch)
+    pr = store.list_table(db, "prs")[0]
+    assert (pr["head_sha"], pr["state"], pr["ci"]) == (new, "ready", None)
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]
+    fake.set_pr(1, behind=False, sha=new, ci="none")     # GitHub: no check-runs yet
+    watch.tick(db, cfg); merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg); merge.tick(db, cfg)
+    assert fake.prs()[0]["merge_requested"]["sha"] == new
+
+
+@pytest.mark.parametrize("change", [{"ci": "red"}, {"sha": "0" * 40}])
+def test_merge_rereads_status(setup, change):
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Stale")
+    fake.set_pr(1, **change)
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]
+    assert store.list_table(db, "prs")[0]["state"] == "ready"
+    assert store.get_task(db, tid)["attention"] is None
+
+
+def test_unknown_head_is_not_merged(setup):
+    db, cfg, fake, task_with_pr = setup
+    task_with_pr("Old row")
+    db.execute("UPDATE prs SET head_sha=NULL")
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]
 
 
 def test_cancelled_task_is_not_merged(setup):

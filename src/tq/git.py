@@ -84,6 +84,7 @@ def push(repo, path, branch, *, force=False):
             p = _git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}", cwd=path)
             lease = [f"--force-with-lease=refs/heads/{branch}:{p.stdout.strip() if p.returncode == 0 else ''}"]
         run("push", "-q", *lease, "-u", "origin", branch, cwd=path)
+    return run("rev-parse", "HEAD", cwd=path)
 
 
 def commits_ahead(path, base):
