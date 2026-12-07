@@ -166,7 +166,7 @@ subtasks:                             # optional
 ...
 ```
 
-Validation in `plan.parse(text, repos) -> Plan`: YAML frontmatter, unique keys, known repos, `depends_on` and `blocked_by` resolve, no cycles, and there is a `## PR <key>` section for each PR and a `## Subtask <key>` section for each subtask. On an error it raises `PlanError` with all problems listed, so the agent can fix them in one go.
+Validation in `plan.parse(text, repos) -> Plan`: YAML frontmatter, unique keys, known repos, known `model` (opus, sonnet, haiku), correct value types, `depends_on` and `blocked_by` resolve, no cycles, and there is a `## PR <key>` section for each PR and a `## Subtask <key>` section for each subtask. On an error it raises `PlanError` with all problems listed, so the agent can fix them in one go.
 
 On approve (`actions.approve`), in three steps:
 1. Claim, in one short `BEGIN IMMEDIATE` without network calls: re-read the task; if it is `planned`, set it to `approving` and insert its `prs` rows, the subtask rows (`approving`, no `ext_ref`, each with its own section as its `plan_md`) with their `prs` rows, and the deps between sibling subtasks.
