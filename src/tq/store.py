@@ -3,7 +3,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-STATES = ("proposed", "rejected", "new", "planning", "planned", "approved",
+STATES = ("proposed", "rejected", "new", "planning", "planned", "approving", "approved",
           "implementing", "in_review", "mergeable", "done", "cancelled", "failed")
 TERMINAL = {"rejected", "done", "cancelled", "failed"}
 
@@ -12,7 +12,8 @@ TRANSITIONS = {
     "proposed": {"new", "rejected"},
     "new": {"planning", "planned"},
     "planning": {"planned", "new"},
-    "planned": {"approved", "new"},
+    "planned": {"approving", "new"},
+    "approving": {"approved"},
     "approved": {"implementing", "done"},
     "implementing": {"in_review", "approved"},
     "in_review": {"mergeable", "done"},
@@ -219,7 +220,8 @@ def update_task(db, task_id, **fields):
     db.execute(f"UPDATE tasks SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), task_id))
 
 
-LIFECYCLE = ("proposed", "new", "planning", "planned", "approved", "implementing", "in_review", "mergeable", "done")
+LIFECYCLE = ("proposed", "new", "planning", "planned", "approving", "approved",
+             "implementing", "in_review", "mergeable", "done")
 
 
 def update_epics(db, cfg=None):

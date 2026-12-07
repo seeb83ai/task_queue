@@ -164,51 +164,97 @@ def details(db, task_id):
 
 
 def approve(db, cfg, task_id):
-    """Create tickets for the idea and its subtasks, then the PR and dep rows. SPEC §5."""
-    task = store.get_task(db, task_id)
-    if task["state"] != "planned":
-        raise Invalid(f"task {task_id} is {task['state']}, not planned")
-    p = plan.parse(task["plan_md"], set(config.repos(cfg)))
-    first_repo = next((x["repo"] for x in p.prs + [pr for s in p.subtasks for pr in s.get("prs") or []]), task["repo"])
-    instance = task["instance"] or platforms.instance_for_repo(cfg, first_repo)
-    tracker = platforms.get(cfg, instance)
-    # ponytail: tracker calls are not transactional; a failure midway may leave tickets behind on retry
-    project = platforms.project_of(cfg, first_repo)
-    ref = task["ext_ref"] or tracker.create(task["title"], task["body"], parent=None, project=project)
-    tracker.comment(ref, f"{MARK}\nPlan approved:\n\n" + task["plan_md"])
-    sub_refs = {s["key"]: tracker.create(s["title"], p.sections[f"Subtask {s['key']}"], parent=ref, project=project)
-                for s in p.subtasks}
-
+    """Claim (rows in `approving`), create tickets outside any transaction, then finish. SPEC §5.
+    A failure keeps the task in `approving` with `error`; approving it again resumes."""
+    # ponytail: a crash (kill) here leaves the task in `approving` with error NULL: stuck, and it blocks
+    # imports on its instance; `tq cancel` is the escape. Add a heartbeat if crashes get common.
     db.execute("BEGIN IMMEDIATE")
     try:
-        store.update_task(db, task_id, instance=instance, ext_ref=ref)
-        add_prs(db, task_id, p.prs)
-        ids = {}
-        for s in p.subtasks:
-            body = p.sections[f"Subtask {s['key']}"]
-            sub_plan = f"---\n{yaml.safe_dump({'prs': s.get('prs') or []}, sort_keys=False)}---\n" \
-                       f"## Spec\n{p.sections.get('Spec', '')}\n\n## Subtask {s['key']}\n{body}\n"
-            ids[s["key"]] = store.add_task(db, title=s["title"], body=body, source=f"plan:{task_id}", state="approved",
-                                           parent_id=task_id, instance=instance, ext_ref=sub_refs[s["key"]],
-                                           priority=task["priority"], plan_md=sub_plan)
-            add_prs(db, ids[s["key"]], s.get("prs") or [])
-        for s in p.subtasks:
-            for b in s.get("blocked_by") or []:
-                blocker = ids.get(b) or (db.execute("SELECT id FROM tasks WHERE ext_ref=?", (b,)).fetchone() or [None])[0]
-                if not blocker and (found := platforms.resolve(cfg, b)):
-                    try:
-                        blocker = import_ticket(db, cfg, *found, source=f"dependency:{ids[s['key']]}", state="proposed")
-                    except (NotFound, Invalid):
-                        pass
-                if blocker:
-                    db.execute("INSERT INTO deps VALUES (?, ?)", (ids[s["key"]], blocker))
-                else:
-                    note(db, f"blocked by {b}, which could not be imported", task_id=ids[s["key"]])
-        store.transition(db, task_id, "approved")
+        task = store.get_task(db, task_id)    # re-read under the lock: this is the claim
+        if task["state"] != "planned" and not (task["state"] == "approving" and task["error"]):
+            raise Invalid(f"task {task_id} is {task['state']}, not planned")
+        p = plan.parse(task["plan_md"], set(config.repos(cfg)))
+        first_repo = next((x["repo"] for x in p.prs + [pr for s in p.subtasks for pr in s.get("prs") or []]),
+                          task["repo"])
+        if task["state"] == "planned":
+            claim_approval(db, task, p, task["instance"] or platforms.instance_for_repo(cfg, first_repo))
+        else:
+            store.update_task(db, task_id, error=None)     # resume
         db.execute("COMMIT")
     except Exception:
         db.execute("ROLLBACK")
         raise
+    try:
+        deps = create_tickets(db, cfg, store.get_task(db, task_id), p, platforms.project_of(cfg, first_repo))
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.executemany("INSERT OR IGNORE INTO deps VALUES (?, ?)", deps)
+            store.transition(db, task_id, "approved")
+            for (sid,) in db.execute("SELECT id FROM tasks WHERE parent_id=? AND source=? AND state='approving'",
+                                     (task_id, f"plan:{task_id}")).fetchall():
+                store.transition(db, sid, "approved")
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+    except Exception as e:
+        store.update_task(db, task_id, error=f"approve failed: {e}"[:500])
+        raise
+
+
+def claim_approval(db, task, p, instance):
+    """Inside the claim transaction: `approving` task, PR rows, subtask rows without tickets, sibling deps."""
+    store.transition(db, task["id"], "approving")
+    store.update_task(db, task["id"], instance=instance, error=None)   # error marks a failed approval (resume)
+    add_prs(db, task["id"], p.prs)
+    ids = {}
+    for s in p.subtasks:
+        body = p.sections[f"Subtask {s['key']}"]
+        sub_plan = f"---\n{yaml.safe_dump({'prs': s.get('prs') or []}, sort_keys=False)}---\n" \
+                   f"## Spec\n{p.sections.get('Spec', '')}\n\n## Subtask {s['key']}\n{body}\n"
+        ids[s["key"]] = store.add_task(db, title=s["title"], body=body, source=f"plan:{task['id']}", state="approving",
+                                       parent_id=task["id"], instance=instance, priority=task["priority"],
+                                       plan_md=sub_plan)
+        add_prs(db, ids[s["key"]], s.get("prs") or [])
+    for s in p.subtasks:
+        for b in s.get("blocked_by") or []:
+            if b in ids:
+                db.execute("INSERT INTO deps VALUES (?, ?)", (ids[s["key"]], ids[b]))
+
+
+def create_tickets(db, cfg, task, p, project):
+    """No transaction: each ref is written (autocommit) right after its ticket exists.
+    Returns the deps on external blockers, which may be imported here."""
+    # ponytail: a crash between create() and the ref write leaves one orphan ticket.
+    tracker = platforms.get(cfg, task["instance"])
+    ref = task["ext_ref"]
+    if not ref:
+        ref = tracker.create(task["title"], task["body"], parent=None, project=project)
+        store.update_task(db, task["id"], ext_ref=ref)
+    # subtask rows are inserted in plan order, so they zip with p.subtasks
+    rows = db.execute("SELECT * FROM tasks WHERE parent_id=? AND source=? ORDER BY id",
+                      (task["id"], f"plan:{task['id']}")).fetchall()
+    deps = []
+    for s, row in zip(p.subtasks, rows):
+        if row["state"] == "approving" and not row["ext_ref"]:
+            store.update_task(db, row["id"], ext_ref=tracker.create(row["title"], row["body"], parent=ref,
+                                                                    project=project))
+        for b in s.get("blocked_by") or []:
+            if any(b == x["key"] for x in p.subtasks):
+                continue
+            blocker = (db.execute("SELECT id FROM tasks WHERE ext_ref=?", (b,)).fetchone() or [None])[0]
+            if not blocker and (found := platforms.resolve(cfg, b)):
+                try:
+                    blocker = import_ticket(db, cfg, *found, source=f"dependency:{row['id']}", state="proposed")
+                except (NotFound, Invalid):
+                    pass
+            if blocker:
+                deps.append((row["id"], blocker))
+            else:
+                note(db, f"blocked by {b}, which could not be imported", task_id=row["id"])
+    # ponytail: on a resume the plan comment can be posted twice
+    tracker.comment(ref, f"{MARK}\nPlan approved:\n\n" + task["plan_md"])
+    return deps
 
 
 def add_prs(db, task_id, prs):
@@ -244,6 +290,9 @@ def cancel(db, task_id, reason="cancelled by the user"):
     store.update_task(db, task_id, attention=None,
                       error=reason + (f"; PRs still open: {', '.join(open_prs)}" if open_prs else ""))
     store.transition(db, task_id, "cancelled")
+    for (sid,) in db.execute("SELECT id FROM tasks WHERE parent_id=? AND source=? AND state='approving'",
+                             (task_id, f"plan:{task_id}")).fetchall():   # subtasks of an unfinished approval
+        store.transition(db, sid, "cancelled")
 
 
 def retry(db, task_id):

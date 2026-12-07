@@ -7,12 +7,13 @@ const WEEK = 7 * 24 * 3600 * 1000;
 
 // Every task is visible; finished ones (done, cancelled, rejected, failed) sit in "done" for a week.
 export function columns(state, now = Date.now()) {
-  const column = t => TERMINAL.includes(t.state) ? "done" : t.state;
+  const column = t => TERMINAL.includes(t.state) ? "done" : t.state === "approving" ? "approved" : t.state;
   const recent = t => !TERMINAL.includes(t.state) || !t.updated_at || now - Date.parse(t.updated_at) < WEEK;
   return COLUMNS.map(s => ({ state: s, tasks: state.tasks.filter(t => column(t) === s && recent(t)) }));
 }
 
 export function actionsFor(task) {
+  if (task.state === "approving") return task.error ? ["approve"] : [];   // approve again resumes a failed approval
   return { proposed: ["accept", "reject"], planned: ["approve", "replan"] }[task.state] || [];
 }
 
