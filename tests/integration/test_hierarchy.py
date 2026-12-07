@@ -96,7 +96,7 @@ def test_state_api_marks_blocked(setup):
     ticket("blocker")
     ticket("work", blocked_by="[file:blocker]")
     tid = actions.add(db, "file:work", cfg=cfg)
-    tasks = {t["id"]: t for t in web.state(db)["tasks"]}
+    tasks = {t["id"]: t for t in web.state(db, cfg, None)["tasks"]}
     assert tasks[tid]["blocked"] is True and tasks[by_ref(db, "file:blocker")["id"]]["blocked"] is False
 
 

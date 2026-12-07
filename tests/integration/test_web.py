@@ -199,3 +199,129 @@ def test_state_includes_rate_limited_runs(server, env):
     assert sorted(r["result"] for r in data["runs"]) == ["rate_limited", "running"]
     assert data["rate_limited_until"] == "2099-01-01T00:00:00+00:00"
     assert data["limits"]["implement"][0] == 1
+
+
+# --- errors, validation, no web lock ---
+
+def rawpost(url, path, data=b"{}", length=None):
+    """POST with exact bytes and an arbitrary Content-Length; returns (status, parsed JSON body)."""
+    conn = http.client.HTTPConnection(url.removeprefix("http://"), timeout=5)
+    conn.putrequest("POST", path, skip_accept_encoding=True)
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("X-TQ-Token", token(url))
+    conn.putheader("Content-Length", str(len(data)) if length is None else length)
+    conn.endheaders(data)
+    r = conn.getresponse()
+    out = r.status, json.loads(r.read())
+    conn.close()
+    return out
+
+
+@pytest.mark.parametrize("path,data,length", [
+    ("/api/tasks", b"[]", None),
+    ("/api/tasks", b'"x"', None),
+    ("/api/tasks/1/priority", b'{"db": 1}', None),
+    ("/api/tasks/1/priority", b'{"cfg": 1}', None),
+    ("/api/tasks", b'{"foo": 1}', None),
+    ("/api/tasks", b'{"input": 5}', None),
+    ("/api/tasks", b'{"input": "x", "priority": "P9"}', None),
+    ("/api/tasks/1/priority", b'{"priority": "P9"}', None),
+    ("/api/pause", b'{"x": "y"}', None),
+    ("/api/tasks", b"{}", "-1"),
+    ("/api/tasks", b"{}", "abc"),
+    ("/api/tasks", b"", str(2 << 20)),
+    ("/api/tasks", b"\xff", None),
+    ("/api/tasks", b"{nope", None),
+])
+def test_bad_body_is_400(server, path, data, length):
+    status, body = rawpost(server, path, data, length)
+    assert status == 400 and isinstance(body["error"], str)
+    assert [t["title"] for t in json.loads(get(server + "/api/state")[2])["tasks"]] == ["hello"]
+
+
+def test_constraint_failure_is_409(server, env):
+    store.connect(env / "tq.db").execute(
+        "CREATE TRIGGER no_insert BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, 'nope'); END")
+    status, body = rawpost(server, "/api/tasks", b'{"input": "x"}')
+    assert status == 409 and "nope" in body["error"]
+
+
+def test_unexpected_error_is_500(server, monkeypatch):
+    from tq import actions
+
+    def boom(db):
+        raise RuntimeError("secret detail")
+    monkeypatch.setattr(actions, "pause", boom)
+    assert rawpost(server, "/api/pause") == (500, {"error": "internal error"})
+
+
+@pytest.fixture
+def files_server(env, cfg):
+    from test_approve import PLAN
+    cfg["instances"]["files"] = {"type": "files", "path": str(env / "tickets")}
+    cfg["repos"][0]["instance"] = "files"
+    cfg["repos"].append({"name": "web", "path": str(env / "web"), "instance": "files"})
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="Rate limiting", body="Idea body", source="user", state="planned", plan_md=PLAN)
+    srv = web.start(env / "tq.db", host="127.0.0.1", port=0, cfg=cfg)
+    yield f"http://127.0.0.1:{srv.server_port}", tid, db
+    srv.shutdown()
+
+
+@pytest.mark.parametrize("exc", ["platform", "httpx"])
+def test_tracker_failure_is_502(files_server, monkeypatch, exc):
+    import httpx
+    from tq import platforms
+    from tq.platforms.files import Files
+    url, tid, _ = files_server
+
+    def fail(self, *a, **kw):
+        raise platforms.PlatformError("down") if exc == "platform" else httpx.ConnectError("down")
+    monkeypatch.setattr(Files, "create", fail)
+    status, body = rawpost(url, f"/api/tasks/{tid}/approve")
+    assert status == 502 and "down" in body["error"]
+
+
+def test_blocked_approve_does_not_block_other_requests(files_server, monkeypatch):
+    import threading
+    from test_approve import _blocking
+    url, tid, db = files_server
+    entered, release = _blocking(monkeypatch, "create", lambda *a: True)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=rawpost(url, f"/api/tasks/{tid}/approve")))
+    t.start()
+    try:
+        assert entered.wait(10)
+        assert urllib.request.urlopen(url + "/api/state", timeout=5).status == 200
+        assert rawpost(url, "/api/pause")[0] == 200
+    finally:
+        release.set()
+        t.join()
+    assert out["r"][0] == 200 and store.get_task(db, tid)["state"] == "approved"
+
+
+def test_usage_is_single_flight_and_outside_any_web_lock(server, monkeypatch):
+    import threading
+    from tq import usage
+    calls, entered, release = [], threading.Event(), threading.Event()
+
+    def read():
+        calls.append(1)
+        entered.set()
+        assert release.wait(10)
+        return "Current session: 7% used\nCurrent week (all models): 8% used"
+    monkeypatch.setattr(usage, "_read", read)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(json.loads(urllib.request.urlopen(server + "/api/state", timeout=15).read())))
+          for _ in range(2)]
+    for t in ts:
+        t.start()
+    try:
+        assert entered.wait(10)
+        assert rawpost(server, "/api/pause")[0] == 200
+    finally:
+        release.set()
+        for t in ts:
+            t.join()
+    assert [o["usage"] for o in out] == [{"session_pct": 7.0, "weekly_pct": 8.0}] * 2
+    assert len(calls) == 1
