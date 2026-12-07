@@ -261,3 +261,23 @@ def test_failed_approval_blocks_imports_only_until_cancel(env, setup, monkeypatc
     sync.tick(db, cfg)
     assert any(t["ext_ref"] == "file:bug" for t in store.list_tasks(db))
     assert {t["state"] for t in store.list_tasks(db) if t["parent_id"] == tid} == {"cancelled"}
+
+
+def test_retry_keeps_a_failed_approval_resumable(env, setup, monkeypatch):
+    from tq.platforms.files import Files
+    db, cfg, tid = setup
+    real = Files.create
+
+    def failing(self, title, body, parent=None, project=None):
+        if title == "Document limits":
+            raise RuntimeError("tracker down")
+        return real(self, title, body, parent=parent, project=project)
+    monkeypatch.setattr(Files, "create", failing)
+    with pytest.raises(RuntimeError):
+        actions.act(db, cfg, tid, "approve")
+    store.update_task(db, tid, attention="auto approve failed")
+    actions.act(db, cfg, tid, "retry")
+    assert store.get_task(db, tid)["attention"] is None
+    monkeypatch.setattr(Files, "create", real)
+    actions.act(db, cfg, tid, "approve")
+    assert len(_ticket_files(env)) == 3 and store.get_task(db, tid)["state"] == "approved"
