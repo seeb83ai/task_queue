@@ -7,6 +7,8 @@ from tq.steps.common import guarded
 
 log = logging.getLogger("tq")
 CLAIMED = ("implementing", "in_review", "mergeable")
+REASSIGN_CAP = 3  # ponytail: fixed; make it config if a team really reassigns >3 tasks at once
+LOOKS_REASSIGNED = "ticket looks reassigned"
 APPROVED = ("approved", *CLAIMED)
 
 
@@ -52,9 +54,15 @@ def refresh(db, cfg, task):
         if merged_now(db, cfg, task):   # the merge closed the ticket ("Closes #1"); the merge step completes it
             return
         return cancel(db, task, "ticket closed")
-    me = tracker.me() if hasattr(tracker, "me") else None
-    if me and t.assignee and t.assignee != me and task["state"] in CLAIMED:
-        return cancel(db, task, f"ticket reassigned to {t.assignee}")
+    me = tracker.me()
+    foreign = t.assignee if me and t.assignee and t.assignee != me and task["state"] in CLAIMED else None
+    if foreign and foreign == task["reassigned_to"]:
+        return foreign   # confirmed at two consecutive syncs; tick applies the cap
+    if foreign != task["reassigned_to"]:
+        fields = {"reassigned_to": foreign}
+        if foreign is None and (task["attention"] or "").startswith(LOOKS_REASSIGNED):
+            fields["attention"] = None
+        store.update_task(db, task["id"], **fields)
     for c in t.comments:
         if actions.MARK in c["body"]:
             continue
@@ -87,5 +95,18 @@ def tick(db, cfg):
                     log.warning("import of %s on %s failed: %s", ref, name, e)
     store.update_epics(db, cfg)
     open_states = tuple(set(store.STATES) - store.TERMINAL)
+    confirmed = []
     for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states}").fetchall():
-        guarded(db, cfg, "refresh", task["id"], task["id"], refresh, db, cfg, dict(task))
+        who = guarded(db, cfg, "refresh", task["id"], task["id"], refresh, db, cfg, dict(task))
+        if who:
+            confirmed.append((dict(task), who))
+    if len(confirmed) <= REASSIGN_CAP:
+        for task, who in confirmed:
+            guarded(db, cfg, "reassign", task["id"], task["id"], cancel, db, task, f"ticket reassigned to {who}")
+        return
+    log.warning("%d tasks look reassigned at once: none cancelled", len(confirmed))
+    for task, who in confirmed:
+        text = f"{LOOKS_REASSIGNED} to {who}, but {len(confirmed)} tasks at once: check the tracker user config, then cancel or clear"
+        current = store.get_task(db, task["id"])["attention"]
+        if current != text and (not current or current.startswith(LOOKS_REASSIGNED)):   # keep a foreign attention
+            store.update_task(db, task["id"], attention=text)

@@ -127,3 +127,11 @@ def test_add_jira_key_routes_repo(env, cfg, monkeypatch):
         assert (t["repo"], t["priority"], t["attention"]) == ("api", "P0", None)
         o = store.get_task(db, actions.add(db, "OTHER-1", cfg=cfg))
         assert o["repo"] is None and "OTHER" in o["attention"]
+
+
+def test_me_equals_fetch_assignee_for_same_user(jira):
+    j, m, flavor = jira
+    m.get("/myself").respond(json={"accountId": "acc-1", "name": "sam"})
+    m.get("/issue/PROJ-1").respond(json=issue(flavor))
+    m.get("/search/jql" if flavor == "cloud" else "/search").respond(json={"issues": []})
+    assert j.me() == j.fetch("PROJ-1").assignee

@@ -45,3 +45,9 @@ def test_handwritten_ticket(tracker, tmp_path):
 def test_unknown_ticket(tracker):
     with pytest.raises(LookupError):
         tracker.fetch("file:nope")
+
+
+def test_files_me_and_assignee_share_one_format(tmp_path):
+    (tmp_path / "a.md").write_text("---\ntitle: A\nassignee: SAM\n---\nb\n")
+    t = Files("f", {"path": str(tmp_path), "user": "Sam@Example.com"})
+    assert t.me() == t.fetch("file:a").assignee == "sam"

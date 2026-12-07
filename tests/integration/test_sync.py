@@ -58,7 +58,67 @@ def test_reassigned_ticket_cancels(setup):
     tid, ref = imported(db, tracker, "Mine", state="in_review")
     edit(tickets / "mine.md", "status: new", "status: new\nassignee: someone-else")
     sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "in_review"
+    sync.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "cancelled"
+    assert "someone-else" in task["error"]
+
+
+def test_me_and_assignee_in_different_formats_do_not_cancel(setup):
+    db, cfg, tracker, tickets = setup
+    cfg["instances"]["files"]["user"] = "Sam@Example.com"
+    tid, ref = imported(db, tracker, "Mine", state="implementing")
+    edit(tickets / "mine.md", "status: new", "status: new\nassignee: sam")
+    for _ in range(3):
+        sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "implementing"
+
+
+def test_reassign_counter_resets(setup):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Mine", state="in_review")
+    path = tickets / "mine.md"
+    edit(path, "status: new", "status: new\nassignee: someone-else")
+    sync.tick(db, cfg)
+    edit(path, "assignee: someone-else", "assignee: me")
+    sync.tick(db, cfg)
+    edit(path, "assignee: me", "assignee: someone-else")
+    sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "in_review"
+    sync.tick(db, cfg)
     assert store.get_task(db, tid)["state"] == "cancelled"
+
+
+def reassigned_tasks(db, tracker, tickets, n):
+    tids = []
+    for i in range(n):
+        tid, _ = imported(db, tracker, f"T{i}", state="implementing")
+        edit(tickets / f"t{i}.md", "status: new", "status: new\nassignee: someone-else")
+        tids.append(tid)
+    return tids
+
+
+def test_mass_reassign_cancels_none(setup):
+    db, cfg, tracker, tickets = setup
+    tids = reassigned_tasks(db, tracker, tickets, 4)
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    for tid in tids:
+        task = store.get_task(db, tid)
+        assert task["state"] == "implementing" and "reassigned" in task["attention"]
+    for i in range(4):
+        edit(tickets / f"t{i}.md", "assignee: someone-else", "assignee: me")
+    sync.tick(db, cfg)
+    assert all(store.get_task(db, tid)["attention"] is None for tid in tids)
+
+
+def test_reassign_cap_allows_few(setup):
+    db, cfg, tracker, tickets = setup
+    tids = reassigned_tasks(db, tracker, tickets, 3)
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    assert all(store.get_task(db, tid)["state"] == "cancelled" for tid in tids)
 
 
 def test_description_change_before_approval_replans(setup):
@@ -145,3 +205,13 @@ def test_ticket_closed_by_the_merge_completes_instead_of_cancelling(setup, env):
     sync.tick(db, cfg)
     assert store.get_task(db, tid)["state"] != "cancelled"
     assert store.list_table(db, "prs")[0]["state"] == "merged"
+
+
+def test_mass_reassign_keeps_other_attention(setup):
+    db, cfg, tracker, tickets = setup
+    tids = reassigned_tasks(db, tracker, tickets, 4)
+    store.update_task(db, tids[0], attention="ticket changed after approval: replan or ignore")
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    assert store.get_task(db, tids[0])["attention"].startswith("ticket changed")
+    assert "reassigned" in store.get_task(db, tids[1])["attention"]

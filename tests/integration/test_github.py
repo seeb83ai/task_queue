@@ -224,3 +224,14 @@ def test_native_merge_falls_back_to_direct_merge(gh, error):
     r = m.put("/repos/acme/api/pulls/9/merge").respond(200, json={"merged": True})
     assert g.merge("acme/api", 9, "squash", native=True) is True
     assert json.loads(r.calls[0].request.content) == {"merge_method": "squash"}
+
+
+def test_me_equals_fetch_assignee_for_same_user(gh):
+    g, m = gh
+    m.get("/user").respond(json={"login": "Sam-Dev"})
+    m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignee={"login": "Sam-Dev"}))
+    m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
+    m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(json=[])
+    m.get("/repos/acme/api/issues/42/comments").respond(json=[])
+    assert g.me() == g.fetch("acme/api#42").assignee == "Sam-Dev"

@@ -147,3 +147,12 @@ def test_resolve_self_hosted_refs():
     assert platforms.resolve(cfg, "https://git.corp.example/group/sub/api/-/issues/7") == ("gl", "group/sub/api#7")
     assert platforms.resolve(cfg, "group/sub/api#7") == ("gl", "group/sub/api#7")
     assert platforms.match_remote(cfg, "git@git.corp.example:group/sub/api.git") == ("gl", "group/sub/api")
+
+
+def test_me_equals_fetch_assignee_for_same_user(gl):
+    g, m = gl
+    m.get("/user").respond(json={"id": 7, "username": "Sam-Dev"})
+    m.get(f"/projects/{P}/issues/4").respond(json=issue(4, assignee={"username": "Sam-Dev"}))
+    m.get(f"/projects/{P}/issues/4/links").respond(json=[])
+    m.get(f"/projects/{P}/issues/4/notes").respond(json=[])
+    assert g.me() == g.fetch("group/api#4").assignee == "Sam-Dev"

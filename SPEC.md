@@ -55,6 +55,7 @@ CREATE TABLE tasks (
   priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P0','P1','P2','P3')),
   state TEXT NOT NULL,
   attention TEXT,                       -- NULL or needs_user reason
+  reassigned_to TEXT,                   -- foreign assignee seen at the last sync (reassign needs two syncs)
   paused INTEGER NOT NULL DEFAULT 0,
   plan_mode TEXT NOT NULL DEFAULT 'light' CHECK (plan_mode IN ('full','light','none')),
   plan_md TEXT,
@@ -126,7 +127,7 @@ States: `proposed, rejected, new, planning, planned, approved, implementing, in_
 | `planning` | `new` | recovery: plan run lost |
 | `implementing` | `approved` | recovery: implement run lost |
 | `mergeable` | `in_review` | approval or green CI lost (new push, dismissed review) |
-| any non-terminal | `cancelled` | `tq cancel`, ticket closed/reassigned |
+| any non-terminal | `cancelled` | `tq cancel`, ticket closed/reassigned (reassigned: seen at two consecutive syncs, at most 3 per tick) |
 | any non-terminal | `failed` | unrecoverable error (reason in `error`) |
 
 - `store.transition(task, to)` raises an error on any transition that is not in the table. This table is the unit test.
