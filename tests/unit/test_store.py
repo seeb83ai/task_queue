@@ -62,6 +62,23 @@ def test_schema_is_migrated_once(tmp_path):
     assert {"head_sha", "head_sha_at"} <= {r[1] for r in db.execute("PRAGMA table_info(prs)")}
 
 
+def test_tracker_priority_backfill(tmp_path):
+    path = tmp_path / "t.db"
+    raw = sqlite3.connect(path, isolation_level=None)
+    for sql in store.MIGRATIONS[:-1]:
+        for stmt in sql.split(";"):
+            if stmt.strip():
+                raw.execute(stmt)
+    raw.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    raw.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(len(store.MIGRATIONS) - 1),))
+    for ref in ("X-1", None):
+        raw.execute("INSERT INTO tasks (title, source, state, priority, ext_ref, created_at, updated_at) "
+                    "VALUES ('t', 'user', 'new', 'P0', ?, 'n', 'n')", (ref,))
+    raw.close()
+    db = store.connect(path)
+    assert [r[0] for r in db.execute("SELECT tracker_priority FROM tasks ORDER BY id")] == ["P0", None]
+
+
 def test_concurrent_connect_migrates_once(tmp_path):
     path = tmp_path / "t.db"
     holder = sqlite3.connect(path, isolation_level=None)

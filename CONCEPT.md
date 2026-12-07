@@ -76,7 +76,7 @@ All steps are loops in one daemon `tq serve`. Concurrency limits: `limits.plan`,
 | Title/description edited by an untrusted user | text not used, untrusted note, `needs_user` (retry = ignore) |
 | New comment | Store as a note |
 | New `blocked_by` | Take it over. An unknown ticket goes to `proposed`. If implementation already started, only the merge waits. |
-| Priority changed | Take it over |
+| Priority changed | Take it over (a manual priority stays until the tracker priority changes again) |
 | PR closed by hand | PR `closed`. If it was the only PR, the task goes to `needs_user`. |
 | PR merged by hand | Normal `merged` |
 
