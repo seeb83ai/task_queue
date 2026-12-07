@@ -51,3 +51,17 @@ def test_files_me_and_assignee_share_one_format(tmp_path):
     (tmp_path / "a.md").write_text("---\ntitle: A\nassignee: SAM\n---\nb\n")
     t = Files("f", {"path": str(tmp_path), "user": "Sam@Example.com"})
     assert t.me() == t.fetch("file:a").assignee == "sam"
+
+
+def test_ref_outside_ticket_dir_is_rejected(tracker, tmp_path):
+    secret = tmp_path / "secret.md"
+    secret.write_text("---\ntitle: Secret\n---\nx\n")
+    before = secret.read_bytes()
+    for ref in ["file:../secret", f"file:{tmp_path / 'secret'}"]:
+        with pytest.raises(LookupError):
+            tracker.fetch(ref)
+        with pytest.raises(LookupError):
+            tracker.comment(ref, "x")
+        with pytest.raises(LookupError):
+            tracker.emit(ref, "done")
+    assert secret.read_bytes() == before
