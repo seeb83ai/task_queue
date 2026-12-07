@@ -404,6 +404,7 @@ of the process that ran `claude --bg`. Consequences:
 - The old session stays in `claude agents --json --all` with its `sessionId` and without `pid` once stopped. Without a stop it stays alive and idle.
 - **Rule:** `agents.start(resume=X)` runs `claude stop X` first. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned id as the run's `session_id`.
 - A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
+- A nonzero exit of `claude agents --json --all` raises `AgentError` with the exit code and stderr. It never reads as "no session" or "session removed".
 
 ### Subscription usage
 `claude -p --output-format json /usage` answers locally, without a model call (`num_turns: 0`). Its `result` text has

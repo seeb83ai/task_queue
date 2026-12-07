@@ -67,30 +67,32 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
     return parse_id(p.stdout + p.stderr)
 
 
-def list_sessions():
+def _agent_list():
+    """Run `claude agents --json --all` once; a failed call raises AgentError, never reads as an empty list."""
     p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise AgentError(f"claude agents --json failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[:200]}")
     try:
-        # interactive sessions are listed too, without a short id
-        return {e["id"]: map_status(e) for e in json.loads(p.stdout) if "id" in e}
-    except (json.JSONDecodeError, KeyError) as e:
+        return json.loads(p.stdout)
+    except json.JSONDecodeError as e:
         raise AgentError(f"claude agents --json: {p.stdout[:200]} {p.stderr[:200]}") from e
 
 
+def list_sessions():
+    # interactive sessions are listed too, without a short id
+    return {e["id"]: map_status(e) for e in _agent_list() if "id" in e}
+
+
 def exists(short):
-    """Is the session still listed (not removed with `claude rm`)?"""
-    p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
-    try:
-        return any(e.get("id") == short for e in json.loads(p.stdout))
-    except json.JSONDecodeError:
-        return False
+    """Is the session still listed (not removed with `claude rm`)? A failed list raises AgentError."""
+    return any(e.get("id") == short for e in _agent_list())
 
 
 def full_id(short):
-    p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
-    try:
-        return next(e["sessionId"] for e in json.loads(p.stdout) if e.get("id") == short)
-    except (json.JSONDecodeError, StopIteration) as e:
-        raise AgentError(f"no session {short} to resume") from e
+    sid = next((e.get("sessionId") for e in _agent_list() if e.get("id") == short), None)
+    if sid is None:
+        raise AgentError(f"no session {short} to resume")
+    return sid
 
 
 def status(session_id, sessions=None):
