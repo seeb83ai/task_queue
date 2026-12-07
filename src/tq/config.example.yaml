@@ -76,6 +76,7 @@ agents:
 workflow:
   plan_mode: light             # full (grill-me) | light (ask only when unclear) | none (ticket is the plan)
   auto_approve_plans: false    # can be set per repo too (`auto_approve_plans:` in the repo entry); the repo value wins
+  check_timeout: 600           # step 3: seconds per check command; a timeout counts as a failed attempt
   check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
   ci_none_grace_s: 600         # no CI status on a new head after this -> needs_user
