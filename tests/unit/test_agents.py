@@ -148,8 +148,26 @@ def test_settings_json_goes_before_name_and_prompt_stays_last():
     import json
     cfg = {"agents": {"claude_settings": {"env": {"X": "1"}}}}
     argv = _argv(cfg, settings=agents.settings(cfg, "db"))
-    assert json.loads(argv[argv.index("--settings") + 1]) == {"env": {"X": "1"}}
+    assert json.loads(argv[argv.index("--settings") + 1])["env"]["X"] == "1"
     assert argv[-3:] == ["-n", "N", "P"] and argv.index("--settings") < argv.index("-n")
+
+
+def test_settings_blank_token_env_vars():
+    cfg = {"instances": {"gh": {"type": "github", "token_env": "GH_X"},
+                         "j": {"type": "jira", "token_env": "J_T", "user_env": "J_U"}},
+           "agents": {"claude_settings": {"env": {"GH_X": "mine", "OTHER": "1"}}}}
+    before = __import__("copy").deepcopy(cfg)
+    env = agents.settings(cfg, "db")["env"]
+    assert cfg == before
+    assert env["OTHER"] == "1"
+    for k in ("GH_X", "J_T", "J_U", "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "JIRA_TOKEN"):
+        assert env[k] == ""
+
+
+def test_settings_never_blank_claude_or_anthropic_names():
+    cfg = {"instances": {"a": {"token_env": "CLAUDE_X"}, "b": {"token_env": "ANTHROPIC_Y"}}}
+    assert "CLAUDE_X" not in agents.settings(cfg, "db")["env"]
+    assert "ANTHROPIC_Y" not in agents.settings(cfg, "db")["env"]
 
 
 def _sandbox_cfg(tmp_path, monkeypatch):

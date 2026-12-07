@@ -13,6 +13,7 @@ from tq import config as tqconfig
 from tq.config import clean_env
 
 KEEP = ("ANTHROPIC_", "CLAUDE_")
+BLANK = ("GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "JIRA_TOKEN")   # platform defaults plus gh's own
 MODELS = ("opus", "sonnet", "haiku")   # allowed `claude --model` aliases in plans
 MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
@@ -42,6 +43,8 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, setti
 def settings(cfg, db):
     """agents.claude_settings, plus tq's additions when Claude's sandbox is on (SPEC.md, "Claude sandbox")."""
     s = copy.deepcopy((cfg.get("agents") or {}).get("claude_settings") or {})
+    # An empty value overrides the background service's variable in the session (SPEC.md, "Environment of background sessions").
+    s["env"] = {**s.get("env", {}), **{k: "" for k in tqconfig.env_names(cfg) | set(BLANK) if not k.startswith(KEEP)}}
     sb = s.get("sandbox") or {}
     if not sb.get("enabled"):
         return s
@@ -60,8 +63,8 @@ def settings(cfg, db):
 
 
 def environment(cfg, *, db, config):
-    # Cleans only the launcher process: `claude --bg` sessions get the background service's environment
-    # (SPEC.md, "Environment of background sessions").
+    # Cleans only the launcher process (defense in depth): `claude --bg` sessions get the background service's
+    # environment; their blanks come from settings() (SPEC.md, "Environment of background sessions").
     return clean_env(cfg, keep=KEEP) | {"TQ_DB": str(db), "TQ_CONFIG": str(config)}
 
 
