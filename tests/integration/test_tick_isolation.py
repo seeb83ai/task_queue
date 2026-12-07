@@ -119,7 +119,7 @@ def test_failing_reply_does_not_stop_other_replies_or_fixes(prs, fake_claude, mo
     fail_on(monkeypatch, Fake, "reply", lambda self, project, number, cid, text: cid == "r:1")
     watch.runs_tick(db, cfg)
     assert fake.prs()[0]["replies"] == [{"to": "r:2", "text": "thanks"}]
-    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1
+    assert store.list_table(db, "runs")[0]["result"] == "stopped"      # the fix run was still finished
     assert "reply" in store.get_task(db, tid)["error"]
 
 
@@ -144,8 +144,8 @@ def test_failing_finish_does_not_stop_other_runs(prs, fake_claude, monkeypatch):
                    (tid, pid, f"s{tid}"))
     fail_on(monkeypatch, git, "push", lambda repo, wt, branch, **kw: branch == f"tq/t{t1}")
     watch.runs_tick(db, cfg)
-    rounds = {r["id"]: r["fix_rounds"] for r in store.list_table(db, "prs")}
-    assert rounds == {p1: 0, p2: 1}
+    results = {r["pr_id"]: r["result"] for r in store.list_table(db, "runs")}
+    assert results == {p1: "done", p2: "stopped"}
     assert "finish" in store.get_task(db, t1)["error"]
 
 

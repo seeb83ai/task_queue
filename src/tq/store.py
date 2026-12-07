@@ -189,6 +189,7 @@ def start_pr_run(db, task_id, pr_id, role):
             return None
         run_id = db.execute("INSERT INTO runs (task_id, pr_id, role, started_at) VALUES (?,?,?,?)",
                             (task_id, pr_id, role, now())).lastrowid
+        db.execute("UPDATE prs SET fix_rounds=fix_rounds+1 WHERE id=?", (pr_id,))   # counted at spawn
         db.execute("COMMIT")
         return run_id
     except Exception:

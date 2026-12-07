@@ -133,3 +133,12 @@ def test_merge_error_needs_user_and_is_not_retried(setup, monkeypatch):
     merge.tick(db, cfg)
     merge.tick(db, cfg)
     assert "merge refused" in store.get_task(db, tid)["attention"] and len(calls) == 1
+
+
+def test_cancelled_task_is_not_merged(setup):
+    from tq import actions
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Cancel me")
+    actions.act(db, cfg, tid, "cancel")
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]

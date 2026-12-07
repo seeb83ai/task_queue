@@ -76,6 +76,7 @@ def rebase_dependents(db, cfg, task_id):
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
     for pr in db.execute("""SELECT p.* FROM prs p JOIN deps d ON d.task_id=p.task_id JOIN tasks t ON t.id=p.task_id
                             WHERE d.blocked_by_id=? AND t.state IN ('in_review','mergeable')
+                            AND t.attention IS NULL AND t.paused=0
                             AND p.state IN ('draft','ready','mergeable')""", (task_id,)).fetchall():
         guarded(db, cfg, "rebase", pr["id"], pr["task_id"],
                 lambda pr: watch.rebase(db, cfg, pr, config.repos(cfg)[pr["repo"]], max_rounds), dict(pr))
