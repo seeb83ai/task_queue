@@ -96,6 +96,8 @@ def rebase(repo, path, onto):
     (the rebase is left in progress for an agent)."""
     with _locks[str(Path(repo))]:
         run("fetch", "-q", "origin", cwd=repo)
+    if rebase_in_progress(path):                 # a dead agent's leftover
+        run("rebase", "--abort", cwd=path)
     p = _git("rebase", onto, cwd=path)
     if p.returncode == 0:
         return []

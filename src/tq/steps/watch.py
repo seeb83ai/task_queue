@@ -72,8 +72,14 @@ def finish_fix(db, cfg, run):
     wt = worktree(cfg, pr)
     if git.rebase_in_progress(wt):
         store.update_run(db, run["id"], result="failed")
-        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
         agents.stop(run["session_id"], cfg)
+        if run["role"] == "fix_rebase":   # the agent quit mid-rebase: abort it, the watcher retries (round already counted)
+            try:
+                git.run("rebase", "--abort", cwd=wt)
+                return
+            except git.GitError:
+                pass
+        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
         return
     store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase"))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick

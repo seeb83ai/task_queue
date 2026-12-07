@@ -1,3 +1,5 @@
+import subprocess
+
 import pytest
 
 from tq import git, store
@@ -73,4 +75,33 @@ def test_rebase_agent_that_leaves_rebase_open_does_not_push(setup, repo, fake_cl
     watch.runs_tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
     assert sh("show", f"origin/{BRANCH}:file.txt", cwd=repo) == "branch"
+    assert not git.rebase_in_progress(wt)                       # aborted, not left behind for the next round
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1    # counts against the cap
+    assert store.get_task(db, 1)["attention"] is None           # the watcher tries again until the cap
+
+
+def test_review_agent_that_leaves_rebase_open_needs_user(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "file.txt", "main\n")
+    fake_claude.behave("tq done")
+    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (1, 1, 'fix_review', 'rev00001', 'x', 'done')")
+    subprocess.run(["git", "fetch", "-q"], cwd=wt)
+    subprocess.run(["git", "rebase", "origin/main"], cwd=wt, capture_output=True)
+    watch.runs_tick(db, cfg)
     assert "rebase" in store.get_task(db, 1)["attention"]
+
+
+def test_stale_rebase_in_worktree_is_aborted_and_retried(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "file.txt", "main\n")
+    sh("fetch", "-q", cwd=wt)
+    subprocess.run(["git", "rebase", "origin/main"], cwd=wt, capture_output=True)   # a dead agent's leftover
+    (wt / "file.txt").write_text("resolved\n")
+    sh("add", "file.txt", cwd=wt)          # resolved but never continued: no unmerged files are left
+    assert git.rebase_in_progress(wt)
+    fake.set_pr(1, ci="green", conflict=True)
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert run["role"] == "fix_rebase"
+    assert store.get_task(db, 1)["attention"] is None
