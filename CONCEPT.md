@@ -70,13 +70,12 @@ All steps are loops in one daemon `tq serve`. Concurrency limits: `limits.plan`,
 
 | Change | Reaction |
 |---|---|
-| Ticket closed, deleted or assigned to someone else | `cancelled`, stop running agents. Open PRs stay open and are no longer watched or merged. PRs that tq opens after the cancel are closed. |
+| Ticket closed, deleted or assigned to someone else | `cancelled`, stop running agents. Open PRs are closed, worktrees and tq branches removed. |
 | Description changed before approval | Restart planning. A running session gets the diff by resume. |
 | Description changed after approval | `needs_user` (ignore / replan) |
-| Title/description edited by an untrusted user | text not used, untrusted note, `needs_user` (retry = ignore) |
 | New comment | Store as a note |
 | New `blocked_by` | Take it over. An unknown ticket goes to `proposed`. If implementation already started, only the merge waits. |
-| Priority changed | Take it over (a manual priority stays until the tracker priority changes again) |
+| Priority changed | Take it over |
 | PR closed by hand | PR `closed`. If it was the only PR, the task goes to `needs_user`. |
 | PR merged by hand | Normal `merged` |
 
@@ -151,7 +150,7 @@ Watches only PRs from the `prs` table.
 - Only `claude --bg`, with `--name`, `--model`, `--effort` and `--append-system-prompt` (task id + `tq` commands). The user works with them through `claude agents` / `claude attach`.
 - **The agent interface is the `tq` CLI:** `tq plan submit`, `tq task done`, `tq note`, `tq pr reply`, `tq add --proposed --source agent:<id>`.
 - An agent that has a question asks in its session. The service detects the waiting state and shows `needs_user`.
-- Permissions are global (`agents.*`): `auto` mode (Claude Code's classifier; the live test showed that `acceptEdits` stops at nearly every chained shell command) + allowlist + denylist. **Agents never push**, and they have no API tokens: the service removes `*_TOKEN` and similar variables from their environment. Agents run in Claude Code's sandbox and restricted mode, with no network path to the code hosts and trackers.
+- Permissions are global (`agents.*`): `auto` mode (Claude Code's classifier; the live test showed that `acceptEdits` stops at nearly every chained shell command) + allowlist + denylist. **Agents never push**, and they have no API tokens: the service removes `*_TOKEN` and similar variables from their environment. **Known gap (live test):** `claude --bg` sessions run in Claude's background service and do not inherit this cleaned environment, and tools like `gh` use their own stored logins. Until this is solved, keep credentialed tools off the allowlist (see SPEC.md, Claude Code CLI facts). Claude Code's own sandbox (`agents.claude_settings.sandbox`) closes the Bash part of this gap. Claude Code's own sandbox (`agents.claude_settings.sandbox`) closes the Bash part of this gap.
 - Liveness and recovery: the service matches `runs` against `claude agents --json`. When the daemon restarts, running sessions are adopted. A session that ended without `tq task done` gives a `failed` run, then a retry or `needs_user`.
 - Usage limit (subscription): no new sessions when `max(session_pct, weekly_pct) >= limits.stop_new_sessions_at_pct` (90). Running sessions finish. Fallback: the service detects rate-limit errors and pauses globally. A run that hits the rate limit is resumed later. It does not count as a retry.
 - Global pause/resume: `tq pause`, or the dashboard.
@@ -199,9 +198,9 @@ Stack: Python 3.12+, `sqlite3`, `asyncio`, `httpx`, `pyyaml`, a small HTTP serve
 ## 11. Open questions
 
 Settled in the live test: usage comes from `claude -p /usage`; `claude agents --json` shows waiting sessions
-(`status: idle`/`waiting`). The rate-limit signal is the session transcript (`apiError: usage_limit_reached` + `resetsAt`). Still open: the context size of a session for the
+(`status: idle`/`waiting`). Still open: how a rate-limited session looks, and the context size of a session for the
 decision between resume and a fresh session. Details: SPEC.md, Claude Code CLI facts.
 
 ## 12. Not included for now (YAGNI)
 
-Dollar budgets, time windows, permission override per repo, launchd/Windows service, plugin system, separate repo memory (CLAUDE.md does that), dashboard user accounts, mirroring notes into tickets, stacked PRs, built-in producer scheduler, LLM dedup.
+Dollar budgets, time windows, permission override per repo, launchd/Windows service, plugin system, separate repo memory (CLAUDE.md does that), dashboard auth, mirroring notes into tickets, stacked PRs, built-in producer scheduler, LLM dedup.
