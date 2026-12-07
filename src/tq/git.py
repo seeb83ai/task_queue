@@ -76,15 +76,23 @@ def remove(repo, path):
             _remove(Path(repo), Path(path))
 
 
-def push(repo, path, branch, *, force=False):
-    """Push a tq branch. force leases on tq's last-fetched SHA of the remote branch (empty: it must not exist)."""
+def push(repo, path, branch, *, lease=None):
+    """Push a tq branch and return the pushed head SHA. With lease (the SHA tq last pushed),
+    force-push with --force-with-lease=<branch>:<lease>, so commits someone else pushed are never dropped."""
     with _locks[str(Path(repo))]:
-        lease = []
-        if force:
-            p = _git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}", cwd=path)
-            lease = [f"--force-with-lease=refs/heads/{branch}:{p.stdout.strip() if p.returncode == 0 else ''}"]
-        run("push", "-q", *lease, "-u", "origin", branch, cwd=path)
+        run("push", "-q", *([f"--force-with-lease={branch}:{lease}"] if lease else []), "-u", "origin", branch, cwd=path)
+    return head(path)
+
+
+def head(path):
     return run("rev-parse", "HEAD", cwd=path)
+
+
+def remote_head(repo, branch):
+    """Head SHA of origin/<branch>, fetched now."""
+    with _locks[str(Path(repo))]:
+        run("fetch", "-q", "origin", cwd=repo)
+    return run("rev-parse", f"origin/{branch}", cwd=repo)
 
 
 def commits_ahead(path, base):

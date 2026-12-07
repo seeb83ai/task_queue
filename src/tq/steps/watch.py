@@ -81,7 +81,15 @@ def finish_fix(db, cfg, run):
                 pass
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
         return
-    store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=run["role"] == "fix_rebase"))
+    try:
+        sha = git.push(repo["path"], wt, pr["branch"], lease=pr["pushed_sha"] if run["role"] == "fix_rebase" else None)
+    except git.GitError as e:
+        store.update_run(db, run["id"], result="failed")
+        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
+        agents.stop(run["session_id"], cfg)
+        return
+    store.new_head(db, pr["id"], sha)
+    db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (sha, pr["id"]))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"], cfg)
 
@@ -166,11 +174,27 @@ def mergeable(st, inst):
 
 
 def rebase(db, cfg, pr, repo, max_rounds):
-    """Deterministic rebase + force push; only a conflict needs an agent."""
+    """Deterministic rebase + force push; only a conflict needs an agent.
+    Refuses when the branch has commits tq did not push: the force-push would drop them."""
     wt = worktree(cfg, pr)
+    lease = pr["pushed_sha"] or git.head(wt)   # NULL: before the migration or after `tq retry`
+    remote = git.remote_head(repo["path"], pr["branch"])
+    if remote != lease:
+        store.update_task(db, pr["task_id"], attention=(
+            f"PR {pr['url']}: branch has commits tq did not push ({remote[:12]}); integrate them in {wt} "
+            f"(e.g. git -C {wt} reset --hard origin/{pr['branch']}), then tq retry")[:500])
+        return
+    if not pr["pushed_sha"]:
+        db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (lease, pr["id"]))   # finish_fix leases on it
     conflicts = git.rebase(repo["path"], wt, f"origin/{repo.get('default_branch', 'main')}")
     if not conflicts:
-        store.new_head(db, pr["id"], git.push(repo["path"], wt, pr["branch"], force=True))
+        try:
+            sha = git.push(repo["path"], wt, pr["branch"], lease=lease)
+        except git.GitError as e:
+            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
+            return
+        store.new_head(db, pr["id"], sha)
+        db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (sha, pr["id"]))
     elif pr["fix_rounds"] >= max_rounds:
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, rebase conflict")
     elif free_review_slots(db, cfg, pr["task_id"]) > 0:

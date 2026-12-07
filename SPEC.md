@@ -79,6 +79,7 @@ CREATE TABLE prs (
   fix_rounds INTEGER NOT NULL DEFAULT 0,
   head_sha TEXT,                           -- the commit that state and ci refer to
   head_sha_at TEXT,                        -- when head_sha became the head (starts the no-CI grace period)
+  pushed_sha TEXT,                         -- head SHA of the last tq push; force-push lease
   UNIQUE (task_id, key)
 );
 CREATE TABLE runs (

@@ -44,12 +44,14 @@ def test_push_replaces_stale_remote_branch(repo, tmp_path):
     wt = _stale_branch(repo, tmp_path)
     with pytest.raises(git.GitError):
         git.push(repo, wt, "tq/x")                       # plain push: non-fast-forward
-    git.push(repo, wt, "tq/x", force=True)
+    old = sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0]
+    assert git.push(repo, wt, "tq/x", lease=old) == sh("rev-parse", "HEAD", cwd=wt)
     assert sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0] == sh("rev-parse", "HEAD", cwd=wt)
 
 
 def test_push_lease_rejects_remote_moved_after_fetch(repo, tmp_path):
     wt = _stale_branch(repo, tmp_path)
+    old = sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0]
     other = tmp_path / "other"
     sh("clone", "-q", "-b", "tq/x", str(tmp_path / "origin.git"), str(other))
     for k, v in (("user.email", "t@t"), ("user.name", "t")):
@@ -58,14 +60,14 @@ def test_push_lease_rejects_remote_moved_after_fetch(repo, tmp_path):
     sh("push", "-q", "origin", "tq/x", cwd=other)
     theirs = sh("rev-parse", "HEAD", cwd=other)
     with pytest.raises(git.GitError):
-        git.push(repo, wt, "tq/x", force=True)
+        git.push(repo, wt, "tq/x", lease=old)
     assert sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0] == theirs
 
 
-def test_push_new_branch_with_lease(repo, tmp_path):
+def test_push_new_branch(repo, tmp_path):
     wt = git.worktree(repo, tmp_path / "wt" / "n", ref="origin/main", branch="tq/n")
     sh("commit", "--allow-empty", "-qm", "n", cwd=wt)
-    git.push(repo, wt, "tq/n", force=True)
+    git.push(repo, wt, "tq/n")
     assert sh("ls-remote", "origin", "tq/n", cwd=repo).split()[0] == sh("rev-parse", "HEAD", cwd=wt)
 
 
@@ -77,7 +79,7 @@ def test_push_lease_rejects_branch_that_appeared_without_tracking_ref(repo, tmp_
     sh("push", "-q", "origin", "tq/o:tq/n", cwd=other)                  # branch exists remotely, diverged
     sh("update-ref", "-d", "refs/remotes/origin/tq/n", cwd=repo)  # no-op if absent
     with pytest.raises(git.GitError):
-        git.push(repo, wt, "tq/n", force=True)
+        git.push(repo, wt, "tq/n", lease=sh("rev-parse", "origin/main", cwd=repo))
 
 
 def _plant_hook(repo, tmp_path, name):
