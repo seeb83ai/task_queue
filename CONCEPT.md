@@ -173,7 +173,7 @@ A single page on `127.0.0.1` with no auth. It polls `/api/state`. It has no own 
 |---|---|---|
 | `store` | `claim`, `transition`, `ready(step)`, `add_*` | Schema, migrations, state machine, blocked computation, recovery |
 | `tracker` | `fetch`, `search`, `create`, `comment`, `emit(event)` | API variants, pagination, event mapping, transitions/labels |
-| `vcs` | `open_pr`, `status`, `ci_log`, `reply`, `mark_ready`, `merge` | REST differences, self-hosted, native auto-merge, bot filter |
+| `vcs` | `find_pr`, `open_pr`, `status`, `ci_log`, `reply`, `mark_ready`, `merge` | REST differences, self-hosted, native auto-merge, bot filter |
 | `git` | `worktree`, `push`, `rebase`, `remove` | Fetch, locks, cleanup, branch naming |
 | `agents` | `start`, `status`, `resume`, `stop` | **Only place that knows the `claude` CLI**: flags, permissions, prompt + notes, env stripping |
 | `usage` | `usage() → {session_pct, weekly_pct} \| None` | Reads `claude -p /usage`, cached for 5 minutes |

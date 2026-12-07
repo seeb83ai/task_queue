@@ -96,8 +96,10 @@ def open_prs(db, cfg, task, prs):
         vcs = platforms.get(cfg, r.get("instance"))
         title = task["title"] + (f" [{pr['key']}]" if len(prs) > 1 else "")
         body = (f"Closes {task['ext_ref']}\n\n" if task["ext_ref"] else "") + (sections.get(f"PR {pr['key']}") or subtask)
-        number, url = vcs.open_pr(r.get("project", pr["repo"]), name, r.get("default_branch", "main"), title, body,
-                                  draft=True)
+        project = r.get("project", pr["repo"])
+        # a crash after open_pr leaves number NULL: reuse the open PR instead of failing on the platform's duplicate error
+        number, url = vcs.find_pr(project, name) or vcs.open_pr(project, name, r.get("default_branch", "main"), title,
+                                                                body, draft=True)
         db.execute("UPDATE prs SET number=?, url=?, state='draft', pushed_sha=? WHERE id=?", (number, url, sha, pr["id"]))
 
 

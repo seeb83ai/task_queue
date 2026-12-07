@@ -26,6 +26,10 @@ class Fake(Files):
         self._save(prs)
         return number, url
 
+    def find_pr(self, project, branch):
+        return next(((p["number"], p["url"]) for p in self.prs() if p["project"] == project and p["branch"] == branch
+                     and p.get("state", "open") == "open"), None)
+
     def set_pr(self, number, **fields):
         prs = self.prs()
         prs[number - 1].update(fields)
