@@ -27,7 +27,7 @@ How it works: `CONCEPT.md` (behaviour) and `SPEC.md` (contracts, including the m
 uv tool install git+https://github.com/seeb83ai/task_queue   # provides the `tq` command
 tq init                                # writes ~/.config/tq/config.yaml and the DB
 $EDITOR ~/.config/tq/config.yaml       # instances, limits, models, permissions
-tq repo add ~/code/my-repo             # detects instance, project, default branch and check commands
+tq repo add ~/code/my-repo             # detects instance, project, default branch; shows proposed check commands, you confirm (non-interactive: --yes --trust-checks)
 ```
 
 Agents work in `~/.tq/worktrees`. Run `claude` there once and accept the trust prompt, otherwise background sessions
