@@ -35,7 +35,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         return None
     try:
         store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
-        busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
+        busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result IN ('running','rate_limited') AND id!=?", (task["id"], run_id)).fetchone()
         impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
                              ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
         wt = worktree(cfg, pr)
@@ -51,6 +51,18 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
         fail_start(db, run_id, task["id"], e)
         return None
+
+
+def resume_fix(db, cfg, run, message):
+    """Resume a fix session with a message; stores and returns the new session id."""
+    pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
+    task = store.get_task(db, run["task_id"])
+    model, effort = config.model(cfg, run["role"])
+    sid = agents.start(cfg, cwd=worktree(cfg, pr).parent, run_id=run["id"], db=db_file(db), config=config.path(),
+                       resume=run["session_id"], name=f"tq#{task['id']} {run['role']} · {pr['repo']}#{pr['number']}",
+                       model=model, effort=effort, prompt=message)
+    store.update_run(db, run["id"], session_id=sid)
+    return sid
 
 
 def finish_fix(db, cfg, run):
@@ -90,7 +102,7 @@ def poll(db, cfg, pr):
         db.execute("UPDATE prs SET head_sha_at=? WHERE id=?", (pr["head_sha_at"], pr["id"]))
     st = dataclasses.replace(st, ci=effective_ci(st.ci, pr, cfg))
     db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
-    if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr["id"],)).fetchone():
+    if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result IN ('running','rate_limited')", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
     if st.behind or st.conflict:

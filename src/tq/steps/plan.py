@@ -53,8 +53,9 @@ def start(db, cfg, task, run_id):
 
 def cleanup(db, cfg):
     """Stop finished plan sessions and remove their worktrees."""
-    for run in db.execute("""SELECT r.* FROM runs r WHERE r.role='plan' AND r.result!='running'
-                             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.role='plan' AND x.result='running')"""):
+    for run in db.execute("""SELECT r.* FROM runs r WHERE r.role='plan' AND r.result NOT IN ('running','rate_limited')
+                             AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id=r.task_id AND x.role='plan'
+                                             AND x.result IN ('running','rate_limited'))"""):
         task = store.get_task(db, run["task_id"])
         for name, repo in config.repos(cfg).items():
             path = worktree_path(cfg, name, task["id"])
@@ -121,10 +122,11 @@ def tick(db, cfg):
 
 
 def resume(db, cfg, run, message):
-    """Send a message to a running plan session (e.g. the ticket changed)."""
+    """Send a message to a plan session (the ticket changed, a rate limit ended). Returns the new session id."""
     task = store.get_task(db, run["task_id"])
     cwd = config.session_dir(cfg, session(task["id"]))
     model, effort = config.model(cfg, "plan")
     sid = agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
                  name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)
     store.update_run(db, run["id"], session_id=sid)
+    return sid

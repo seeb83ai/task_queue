@@ -33,6 +33,21 @@ def notes(db, task_id):
     return "\n".join(f"- {r[0]}" for r in rows) or "(none)"
 
 
+def rate_limited(db, run):
+    """True (and the run is `rate_limited`, new starts pause 15 min) when usage is at 100 %."""
+    # ponytail: heuristic, the CLI's rate-limit signal is unknown (SPEC "Not known yet"): a session that stops
+    # without `tq done` at 100 % usage. Use the real signal from `claude agents --json` once one is seen.
+    u = usage.usage(max_age=0)
+    if not u or max(u.session_pct, u.weekly_pct) < 100:
+        return False
+    store.update_run(db, run["id"], result="rate_limited")
+    store.set_meta(db, "rate_limited_until", (datetime.now(UTC) + timedelta(minutes=15)).isoformat(timespec="seconds"))
+    if (store.get_task(db, run["task_id"])["attention"] or "").startswith(WAITING):
+        store.update_task(db, run["task_id"], attention=None)
+    log.warning("run %s: rate limited", run["id"])
+    return True
+
+
 def watch(db, run, session, *, back_state=None):
     """React to the session state of a running run. Exited without `tq done` -> retry once, then needs_user.
     back_state=None (PR fix runs) leaves the task state alone and ignores MAX_FAILURES:
@@ -42,8 +57,12 @@ def watch(db, run, session, *, back_state=None):
         if (task["attention"] or "").startswith(WAITING):
             store.update_task(db, task["id"], attention=None)
     elif session == "waiting":
+        if not (task["attention"] or "").startswith(WAITING) and rate_limited(db, run):
+            return
         store.update_task(db, task["id"], attention=WAITING + run["session_id"])
     else:
+        if rate_limited(db, run):
+            return
         store.update_run(db, run["id"], result="failed")
         if not back_state:
             if (task["attention"] or "").startswith(WAITING):
@@ -71,6 +90,8 @@ def start_blocker(db, cfg, usage_age=60):
     limits = cfg.get("limits", {})
     if store.get_meta(db, "paused"):
         return "paused"
+    if (until := store.get_meta(db, "rate_limited_until")) and until > store.now():
+        return f"rate limited until {until}"
     u = usage.usage(max_age=usage_age)
     if u is None:
         if limits.get("on_unknown_usage", "stop") != "allow":

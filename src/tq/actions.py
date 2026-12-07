@@ -280,7 +280,8 @@ def resume(db):
 
 def cancel(db, task_id, reason="cancelled by the user"):
     """Stop running agents and cancel. PRs stay open on the platform (the user decides) and are marked closed in tq."""
-    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result='running'", (task_id,)).fetchall():
+    for run in db.execute("SELECT * FROM runs WHERE task_id=? AND result IN ('running','rate_limited')",
+                          (task_id,)).fetchall():
         if run["session_id"]:
             agents.stop(run["session_id"])
         store.update_run(db, run["id"], result="stopped")

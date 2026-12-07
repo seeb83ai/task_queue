@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from tq import store, usage
@@ -99,3 +101,11 @@ def test_task_run_cap(db):
 
 def _runs_for(db, tid):
     db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'plan', ?, 'stopped')", (tid, store.now()))
+
+
+def test_rate_limit_pause_blocks_starts(db):
+    later = (datetime.now(UTC) + timedelta(minutes=5)).isoformat(timespec="seconds")
+    store.set_meta(db, "rate_limited_until", later)
+    assert common.start_blocker(db, {}) == f"rate limited until {later}"
+    store.set_meta(db, "rate_limited_until", "2000-01-01T00:00:00+00:00")
+    assert common.start_blocker(db, {}) is None
