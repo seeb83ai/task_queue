@@ -109,6 +109,7 @@ MIGRATIONS = [
     "ALTER TABLE prs ADD COLUMN head_sha_at TEXT;",
     "ALTER TABLE tasks ADD COLUMN run_floor INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE prs ADD COLUMN pushed_sha TEXT;",
+    "ALTER TABLE notes ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0;",
 ]
 
 

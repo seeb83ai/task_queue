@@ -3,9 +3,9 @@ import dataclasses
 import json
 from datetime import datetime
 
-from tq import agents, config, git, platforms, store
+from tq import actions, agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, watch
+from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -21,8 +21,9 @@ def section(task, key):
     try:
         sections = split(task["plan_md"]).sections
     except PlanError:
-        return task["body"]
-    return sections.get(f"PR {key}") or next((v for k, v in sections.items() if k.startswith("Subtask ")), task["body"])
+        return untrusted(task["body"])
+    return sections.get(f"PR {key}") or next((v for k, v in sections.items() if k.startswith("Subtask ")),
+                                             untrusted(task["body"]))
 
 
 def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
@@ -132,23 +133,30 @@ def poll(db, cfg, pr):
         if pr["fix_rounds"] >= max_rounds:
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, CI still red")
         elif free_review_slots(db, cfg, pr["task_id"]) > 0:
-            start_fix(db, cfg, pr, "fix_ci", {"log": vcs.ci_log(project, pr["number"])})
+            start_fix(db, cfg, pr, "fix_ci", {"log": untrusted(vcs.ci_log(project, pr["number"]))})
         return
     seen = {r[0] for r in db.execute("""SELECT j.value FROM runs, json_each(runs.comment_ids) j
                                          WHERE runs.pr_id=? AND runs.session_id IS NOT NULL""", (pr["id"],))}
     fresh = [c for c in st.new_comments if c.id not in seen]   # the cursor is inclusive: dedupe by id
-    comments = [c for c in fresh if wanted(db, repo["instance"], inst, c)]
+    trusted = platforms.trusted_authors(inst, vcs) if any(not c.is_bot for c in fresh) else set()
+    comments = [c for c in fresh if wanted(db, repo["instance"], inst, c, trusted)]
     if comments and free_review_slots(db, cfg, pr["task_id"]) <= 0:
         return                                          # keep the cursor: handled when a slot is free
     if comments and pr["fix_rounds"] < max_rounds:
-        if not start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
+        if not start_fix(db, cfg, pr, "fix_review", {"comments": untrusted("\n\n".join(
                 f"### {c.id} by {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f"\n{c.body}"
-                for c in comments)}, comment_ids=[c.id for c in comments]):
+                for c in comments))}, comment_ids=[c.id for c in comments]):
             return                                      # failed start: keep the cursor, comments come back
     elif comments:
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, new comments")
     if fresh:
         db.execute("UPDATE prs SET last_seen_comment=? WHERE id=?", (max(c.created_at for c in fresh), pr["id"]))
+        for c in fresh:                                 # once per comment
+            if (not c.is_bot and c.author not in trusted and not posted(db, repo["instance"], c)
+                    and not db.execute("SELECT 1 FROM notes WHERE task_id=? AND text LIKE ?",
+                                       (pr["task_id"], f"PR comment {c.id} %")).fetchone()):   # cursor is inclusive
+                actions.note(db, f"PR comment {c.id} by {c.author} on {pr['url']} (untrusted, not given to agents): "
+                                 f"{c.body}", task_id=pr["task_id"], untrusted=True)
     if comments:
         return
     if st.ci == "green" and st.draft:
@@ -202,11 +210,16 @@ def rebase(db, cfg, pr, repo, max_rounds):
                                               "onto": f"origin/{repo.get('default_branch', 'main')}"})
 
 
-def wanted(db, instance, inst, c):
-    """Human comments (the user's own included) and allowlisted bots; never our own posts."""
-    if db.execute("SELECT 1 FROM posted_comments WHERE instance=? AND comment_id=?", (instance, c.id)).fetchone():
+def posted(db, instance, c):
+    """Our own posts (agent replies): never input."""
+    return db.execute("SELECT 1 FROM posted_comments WHERE instance=? AND comment_id=?", (instance, c.id)).fetchone()
+
+
+def wanted(db, instance, inst, c, trusted):
+    """Allowlisted bots and trusted humans (the token owner and trusted_authors); never our own posts."""
+    if posted(db, instance, c):
         return False
-    return not c.is_bot or c.author in inst.get("bot_allowlist", [])
+    return c.author in (inst.get("bot_allowlist", []) if c.is_bot else trusted)
 
 
 def post_reply(db, cfg, r):

@@ -63,7 +63,7 @@ class GitLab:
             ref=ref, instance=self.name, title=i["title"], body=i.get("description") or "", status=i["state"],
             priority=prio, assignee=(i.get("assignee") or {}).get("username"), url=i["web_url"],
             blocked_by=[lk["references"]["full"] for lk in links if lk.get("link_type") == "is_blocked_by"],
-            closed=i["state"] == "closed",
+            closed=i["state"] == "closed", author=(i.get("author") or {}).get("username"),
             comments=[{"id": str(n["id"]), "author": n["author"]["username"], "body": n["body"]}
                       for n in notes if not n.get("system")])
 

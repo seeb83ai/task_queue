@@ -45,12 +45,12 @@ class Files:
         children = [f"file:{p.stem}" for p in sorted(self.dir.glob("*.md")) if self._read(p)[0].get("parent") == ref]
         status = meta.get("status", "new")
         _, _, comment_text = self._read(path)
-        comments = [{"id": ts, "author": "", "body": body.strip()}
+        comments = [{"id": ts, "author": self.inst_user, "body": body.strip()}
                     for ts, body in re.findall(r"^## Comment (\S+)\n(.*?)(?=^## Comment |\Z)", comment_text, re.S | re.M)]
         return Ticket(ref=ref, instance=self.name, title=meta.get("title", path.stem), body=body, status=status,
                       priority=meta.get("priority"), assignee=user_id(meta.get("assignee")), url=str(path),
                       parent=meta.get("parent"), children=children, blocked_by=meta.get("blocked_by") or [],
-                      closed=status in CLOSED, comments=comments, is_epic=meta.get("type") == "epic")
+                      closed=status in CLOSED, comments=comments, author=self.inst_user, is_epic=meta.get("type") == "epic")
 
     def me(self):
         return user_id(self.inst_user)

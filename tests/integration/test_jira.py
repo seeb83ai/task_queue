@@ -35,7 +35,9 @@ def issue(flavor, key="PROJ-1", **fields):
         "subtasks": [{"key": "PROJ-2"}],
         "issuelinks": [{"type": {"inward": "is blocked by"}, "inwardIssue": {"key": "PROJ-9"}},
                        {"type": {"inward": "is blocked by"}, "outwardIssue": {"key": "PROJ-8"}}],
-        "comment": {"comments": [{"id": "10", "author": {"displayName": "Bo"}, "body": body(flavor, "hi")}]},
+        "creator": {"accountId": "acc-7", "name": "cy"},
+        "comment": {"comments": [{"id": "10", "author": {"displayName": "Bo", "accountId": "acc-2", "name": "bo"},
+                                  "body": body(flavor, "hi")}]},
         **fields}}
 
 
@@ -56,7 +58,8 @@ def test_fetch(jira):
     assert (t.title, t.body, t.priority, t.closed, t.is_epic) == ("Rate limiting", "First para\n\nSecond", "P0", False, False)
     assert t.children == ["PROJ-2", "PROJ-3"] and t.blocked_by == ["PROJ-9"]
     assert t.assignee == ("acc-1" if flavor == "cloud" else "sam")
-    assert t.comments == [{"id": "10", "author": "Bo", "body": "hi"}]
+    assert t.author == ("acc-7" if flavor == "cloud" else "cy")
+    assert t.comments == [{"id": "10", "author": "acc-2" if flavor == "cloud" else "bo", "name": "Bo", "body": "hi"}]
 
 
 def test_fetch_missing(jira):

@@ -25,7 +25,7 @@ def gh(monkeypatch):
 
 def issue(n, **kw):
     return {"id": 1000 + n, "number": n, "title": f"Issue {n}", "body": "Body", "state": "open",
-            "labels": [], "assignee": None, "html_url": f"https://github.com/acme/api/issues/{n}", **kw}
+            "labels": [], "assignee": None, "user": {"login": "cy"}, "html_url": f"https://github.com/acme/api/issues/{n}", **kw}
 
 
 def test_fetch_issue(gh):
@@ -41,7 +41,7 @@ def test_fetch_issue(gh):
     assert route.calls[0].request.headers["Authorization"] == "Bearer secret"
     assert (t.ref, t.title, t.priority, t.assignee, t.closed) == ("acme/api#42", "Issue 42", "P1", "sam", False)
     assert t.children == ["acme/api#43"] and t.blocked_by == ["acme/web#7"] and t.parent is None
-    assert t.comments == [{"id": "3", "author": "bo", "body": "hi"}]
+    assert t.comments == [{"id": "3", "author": "bo", "body": "hi"}] and t.author == "cy"
 
 
 def test_search_uses_import_label(gh):

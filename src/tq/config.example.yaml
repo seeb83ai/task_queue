@@ -99,6 +99,7 @@ instances:
     merge_method: squash
     required_approvals: 1      # 0 when PRs are opened with your own account: GitHub forbids approving your own PR
     bot_allowlist: []          # bot comments that count as review input
+    trusted_authors: []       # your token's user is always trusted; add colleagues whose tickets/comments may reach agents
     import_label: agent        # optional: open issues with this label are imported on every sync
     projects: [owner/repo]     # repos searched for import_label
     tracker:
@@ -120,6 +121,7 @@ instances:
     merge_method: squash
     required_approvals: 1
     bot_allowlist: []
+    trusted_authors: []       # your token's user is always trusted; add colleagues whose tickets/comments may reach agents
     tracker:
       assignee: me
       priority_labels: { "priority::1": P0, "priority::2": P1, "priority::4": P3 }
@@ -135,6 +137,7 @@ instances:
   #   url: https://git.corp.example
   #   token_env: GITLAB_CORP_TOKEN
   #   automerge: false
+  #   trusted_authors: []       # your token's user is always trusted; add colleagues whose tickets/comments may reach agents
 
   # jira:
   #   type: jira
@@ -143,6 +146,7 @@ instances:
   #   token_env: JIRA_TOKEN
   #   user_env: JIRA_USER
   #   import_jql: "labels = agent AND status = 'To Do'"   # optional auto-import
+  #   trusted_authors: []        # Jira account ids (cloud) or user names (Data Center); the token's user is always trusted
   #   project_repos: { PROJ: api, WEB: web }              # Jira project -> repo; no match -> needs_user
   #   priorities: { Highest: P0, High: P1, Medium: P2, Low: P3, Lowest: P3 }
   #   subtask_type: Sub-task     # issue type for subtasks tq creates ("Subtask" in team-managed projects)
@@ -158,6 +162,7 @@ instances:
   files:
     type: files                # ideas/tickets as markdown files
     path: ~/.tq/tickets
+    # user: me                 # tickets and comments count as written by `user`
 
 # Usually written by `tq repo add <path>`.
 repos:

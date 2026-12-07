@@ -38,6 +38,11 @@ def get(cfg, name):
     return REGISTRY[inst["type"]](name, {"projects": projects, **inst})
 
 
+def trusted_authors(inst, platform, me=None):
+    """Authors whose text may reach agents: the token owner plus the instance's trusted_authors."""
+    return {me or platform.me(), *(inst.get("trusted_authors") or [])}
+
+
 def instance_of_type(cfg, type_):
     for name, inst in (cfg.get("instances") or {}).items():
         if inst.get("type") == type_:

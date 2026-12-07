@@ -25,7 +25,7 @@ def gl(request, monkeypatch):
 
 def issue(iid, **kw):
     return {"iid": iid, "title": f"Issue {iid}", "description": "Body", "state": "opened", "labels": [],
-            "assignee": None, "web_url": f"https://x/group/api/-/issues/{iid}",
+            "assignee": None, "author": {"username": "cy"}, "web_url": f"https://x/group/api/-/issues/{iid}",
             "references": {"full": f"group/api#{iid}"}, **kw}
 
 
@@ -41,7 +41,7 @@ def test_fetch(gl):
     t = g.fetch("group/api#4")
     assert r.calls[0].request.headers["PRIVATE-TOKEN"] == "secret"
     assert (t.title, t.priority, t.assignee, t.closed, t.blocked_by) == ("Issue 4", "P0", "sam", False, ["group/web#9"])
-    assert t.comments == [{"id": "1", "author": "bo", "body": "hi"}]
+    assert t.comments == [{"id": "1", "author": "bo", "body": "hi"}] and t.author == "cy"
 
 
 def test_search_create_comment(gl):

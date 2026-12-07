@@ -2,7 +2,7 @@
 import shutil
 
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, watch
+from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, untrusted, watch
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
@@ -31,7 +31,8 @@ def task_repos(cfg, task):
 
 def prompt(db, task, wts, plan_file):
     return render(
-        "plan", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none, idea)", body=task["body"],
+        "plan", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none, idea)",
+        body=untrusted(f"{task['title']}\n\n{task['body']}"),
         notes=notes(db, task["id"]),
         repos="\n".join(f"- {name}: {path}" for name, path in wts),
         mode_rule=MODE_RULES.get(task["plan_mode"], MODE_RULES["light"]), plan_file=plan_file)
@@ -74,7 +75,7 @@ def plan_without_agent(db, cfg):
             store.update_task(db, task["id"], attention="plan mode none needs a configured repo (tq add --repo)")
             continue
         store.update_task(db, task["id"], plan_md=f"---\nprs:\n  - {{key: main, repo: {task['repo']}}}\n---\n"
-                                                  f"## Spec\n{task['body']}\n## PR main\n{task['body']}\n")
+                                                  f"## Spec\n{untrusted(task['body'])}\n## PR main\n{untrusted(task['body'])}\n")
         store.transition(db, task["id"], "planned")
 
 
