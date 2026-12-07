@@ -387,46 +387,47 @@ of the process that ran `claude --bg`. Consequences:
   GitHub.
 - **Decided model:** wrapping the launcher in bwrap or a container isolates nothing, because the session runs in
   the background service. Claude Code's own sandbox does isolate: it wraps each Bash call inside the session
-  process. So (this applies to agent sessions; tq sandboxes the checks it runs itself):
+  process (see "Claude sandbox" below). So:
   - The default allowlist is minimal (read-only git, `git add`/`commit`, `tq`). In `auto` mode, unlisted commands
     still go to the classifier, so this costs classifier calls, not function. tq runs the repo checks itself.
   - `config.load()` validates `agents.allowed_tools` and refuses entries that run repository code or change git
     config (`uv`, `npm`, `make`, `git rebase`, `git config`, `git -c`, `git -C *`, ...). `tq serve` and every CLI
     command stop with the list of bad entries.
-  - `agents.sandbox: true` or an enabled `agents.claude_settings.sandbox` (default off) turns the check off. For
-    `agents.sandbox`, the operator isolates tq and the background service first (container or separate user
-    without `~/.config/tq`, `~/.ssh`, `gh` login); tq does not verify it.
+  - The check is off when `agents.claude_settings.sandbox.enabled` is true, or when `agents.sandbox: true`
+    (default `false`). The operator sets the latter only after isolating tq and the background service
+    (container or separate user without `~/.config/tq`, `~/.ssh`, `gh` login). tq does not verify it.
 
-#### Claude sandbox
-
-Measured 2026-12-07 with Claude Code 2.1.337, WSL2, bwrap 0.11.1, socat 1.8.1:
-- `--settings` (JSON string or file path) reaches `claude --bg` sessions.
+### Claude sandbox
+Measured on Claude Code 2.1.337 (WSL2, bwrap 0.11.1, socat 1.8.1):
+- `--settings` reaches `claude --bg` sessions, as a JSON string and as a file path.
 - Without `socat`, `sandbox.enabled: true` **fails open**: Bash runs unsandboxed. The warning shows only in `claude logs`.
-- `sandbox.failIfUnavailable: true` fails closed, but `claude --bg` still exits 0 and prints `backgrounded · <id>`.
-  `claude agents` lists the session with a `pid` and `status: idle`, so tq maps it to `waiting` → `needs_user`
+- `sandbox.failIfUnavailable: true` fails closed. `claude --bg` still exits 0 and prints `backgrounded · <id>`.
+  `claude agents` lists the session with a `pid` and `status: idle`, which tq reads as `waiting` → `needs_user`
   with no visible reason. `claude logs` shows "Refusing to start without a working sandbox".
-- With socat, the sandbox is enforced in bg sessions. Default: writes only in the cwd and `/tmp`; reads
-  everywhere (`~/.config/gh/hosts.yml`, `~/.ssh`, `~/.config/tq/env`, `~/.claude/.credentials.json`); network
-  blocked (proxy answers 403).
-- `filesystem.denyRead` hides paths (a denied folder looks empty). `network.allowedDomains` opens only those hosts.
-- `filesystem.allowWrite` on a file that does not exist does not allow creating it. SQLite creates
-  `-wal`/`-shm` on demand, so tq allows the DB's folder.
-- Paths under `~/.claude` stay read-only even when listed in `allowWrite`.
-- `git commit` in a worktree needs `allowWrite` on the main repo's `.git` (gitdir is `<repo>/.git/worktrees/<name>`).
-- Seen once, not reproduced: bwrap setup failed ("Can't get type of source .../.mcp.json") for a missing file in
-  a user `additionalDirectories` entry. Every Bash call then fails and the agent stops → `needs_user`.
+- With socat installed the sandbox is enforced (Bash runs in its own mount namespace):
+  - default: writes only in the cwd (session folder) and `/tmp`; reads everywhere (`~/.config/gh/hosts.yml`,
+    `~/.ssh`, `~/.config/tq/env`, `~/.claude/.credentials.json`); network blocked (the proxy answers 403).
+  - `filesystem.denyRead` hides paths: a denied folder shows up empty, a denied file cannot be read.
+  - `network.allowedDomains` opens only the listed hosts.
+  - `filesystem.allowWrite` on a path that does not exist yet does not allow creating it. SQLite creates
+    `-wal`/`-shm` on demand, so tq allows the DB's **folder**.
+  - Paths under `~/.claude` stay read-only even when listed in `allowWrite`.
+  - `git commit` in a worktree needs `allowWrite` on the main repo's `.git`: the worktree's gitdir is
+    `<repo>/.git/worktrees/<name>`, outside the session folder.
+  - Seen once, not reproduced: bwrap failed setup ("Can't get type of source .../.mcp.json: No such file") for a
+    missing file in a user `additionalDirectories` entry. Every Bash call then fails and the agent stops → `needs_user`.
 
-Rules tq applies when `agents.claude_settings.sandbox.enabled` is true (`agents.settings`):
-- `agents.claude_settings` is passed as `--settings <json>` on every start and resume. Unset: argv unchanged.
-- Forces `failIfUnavailable: true` and `allowUnsandboxedCommands: false`.
-- Appends to `allowWrite`: the DB folder and `<repo>/.git` of each configured repo. Appends to `denyWrite`:
-  `<repo>/.git/hooks` and `<repo>/.git/config`. Appends to `denyRead`: `~/.ssh`, `~/.config/gh`,
-  `~/.claude/.credentials.json`, the tq `env` file. The config folder stays readable (agent `tq` commands need it).
-  Entries from the config come first. Only existing paths go into `allowWrite`/`denyWrite`.
-- `agents.start` raises `AgentError` on Linux when `bwrap` or `socat` is missing, so `fail_start` shows a reason.
-- Ceiling: the DB folder also holds other tasks' worktrees; agents can move refs in the repo `.git`; the
-  Read/Edit/WebFetch tools are not in bwrap.
-
+Rules tq applies (`agents.claude_settings`, default unset; passed as `--settings '<json>'` on every start and resume):
+- When `sandbox.enabled` is true, tq forces `failIfUnavailable: true` and `allowUnsandboxedCommands: false`.
+- It appends to `filesystem.allowWrite`: the DB's folder and `<repo>/.git` of every configured repo that exists.
+- It appends to `filesystem.denyWrite`: `<repo>/.git/hooks` and `<repo>/.git/config` where they exist (a planted
+  hook would run in your own checkout).
+- It appends to `filesystem.denyRead`: `~/.ssh`, `~/.config/gh`, `~/.claude/.credentials.json` and the tq env file.
+  The tq config folder stays readable: agent `tq` commands read `config.yaml` and `repos.yaml` there.
+- Only existing paths go into allowWrite/denyWrite (a missing path can break bwrap setup). Config entries stay first.
+- `agents.start` raises `AgentError` on Linux when `bwrap` or `socat` is not on PATH, so `fail_start` shows the reason.
+- Ceiling: the DB folder (`~/.tq`) also holds other tasks' worktrees, so a sandboxed agent can write them and the DB.
+  Agents can move refs in your repo's `.git`. The Read/Edit/WebFetch tools are not in bwrap.
 - **Permission rules match from the start of the command** (prefix with `*` glob). A bare `--git-dir*` matches
   nothing. Every deny rule needs the full `Bash(git ...)` form plus a `Bash(git -C * ...)` twin, and
   `Bash(git -C *)` on the allowlist allows every git subcommand.
