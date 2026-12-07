@@ -6,7 +6,7 @@ import httpx
 from tq import platforms
 from tq.models import Comment, PRStatus, Ticket
 
-TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # author_associations whose approval counts
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # author_associations whose approval or change request counts
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 
 
@@ -154,7 +154,7 @@ class GitHub:
         return PRStatus(
             state="merged" if pr["merged"] else pr["state"], draft=pr["draft"], ci=ci,
             approvals=sum(s == "APPROVED" and a in TRUSTED for s, a in latest.values()),
-            changes_requested=any(s == "CHANGES_REQUESTED" for s, _ in latest.values()),
+            changes_requested=any(s == "CHANGES_REQUESTED" and a in TRUSTED for s, a in latest.values()),
             open_threads=sum(not t["isResolved"] for t in nodes),
             behind=pr.get("mergeable_state") == "behind", conflict=pr.get("mergeable_state") == "dirty",
             new_comments=sorted((c for c in comments if not since or c.created_at >= since), key=lambda c: c.created_at),

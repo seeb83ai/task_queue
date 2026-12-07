@@ -146,6 +146,14 @@ def test_status_ignores_approval_without_write_access(gh, assoc):
     assert g.status("acme/api", 9, None).approvals == 0
 
 
+@pytest.mark.parametrize("assoc,expected", [({"author_association": "NONE"}, False), ({"author_association": "CONTRIBUTOR"}, False),
+                                            ({}, False), ({"author_association": "MEMBER"}, True)])
+def test_status_changes_requested_only_from_trusted(gh, assoc, expected):
+    g, m = gh
+    pr_routes(m, draft=False, reviews=[{"user": {"login": "x"}, "state": "CHANGES_REQUESTED", **assoc}])
+    assert g.status("acme/api", 9, None).changes_requested is expected
+
+
 def test_status_reviews_threads_comments(gh):
     g, m = gh
     pr_routes(m, draft=False, mergeable_state="behind",
