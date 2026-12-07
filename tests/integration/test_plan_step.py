@@ -49,6 +49,22 @@ def test_plan_run_submits_plan(env, cfg, repo, fake_claude):
     assert not wt.parent.exists()
 
 
+def test_finished_plan_session_is_removed_even_without_a_worktree(env, cfg, repo, fake_claude):
+    import shutil
+    db = store.connect(env / "tq.db")
+    store.add_task(db, title="Rate limiting", source="user", state="new")
+    fake_claude.behave(submit_script(env))
+    plan_step.tick(db, cfg)
+    fake_claude.wait_idle()
+    [sid] = fake_claude.sessions()
+    shutil.rmtree(env / "wt" / "plan-1")            # the worktree is already gone
+    plan_step.tick(db, cfg)
+    assert sid not in fake_claude.sessions()
+    calls = len(fake_claude.calls())
+    plan_step.tick(db, cfg)
+    assert len(fake_claude.calls()) == calls         # handled once, not on every tick
+
+
 def test_limit(env, cfg, fake_claude):
     db = store.connect(env / "tq.db")
     for i in range(3):
