@@ -60,6 +60,9 @@ Enforced by tq:
 - The default allowlist has only read-only git, `git add`/`commit` and `tq`.
 - The service pushes. `git push` and the git-config bypasses (`git -c`, `--git-dir`, `git config`,
   `git rebase --exec`) are on the denylist.
+- The service runs git with repo hooks, fsmonitor and `ext::` remotes off, ignores the system gitconfig,
+  and refuses to fetch or push when repo-level config sets an SSH command, askpass, git proxy,
+  credential helper or upload/receive-pack. The user's own repo hooks do not run for tq's fetch, push and rebase.
 
 Not enforced:
 - The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.

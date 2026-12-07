@@ -1,4 +1,5 @@
 """Local git: worktrees, push, rebase. Operations on the shared .git are serialized per repo."""
+import os
 import shutil
 import subprocess
 import threading
@@ -13,8 +14,34 @@ class GitError(RuntimeError):
     pass
 
 
+# Repo-level config is shared with agents. Keys that run code with the user's credentials are refused.
+_DANGEROUS = (r"^(core\.(sshcommand|askpass|gitproxy)|credential\..*|remote\..*\.(uploadpack|receivepack))$")
+
+
+def _git(*args, cwd):
+    """The only place tq starts git: repo hooks, fsmonitor and ext:: remotes off, no system gitconfig."""
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never", *args],
+        cwd=cwd, capture_output=True, text=True, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _check_config(cwd):
+    p = _git("config", "--show-scope", "--get-regexp", _DANGEROUS, cwd=cwd)
+    if p.returncode == 1:
+        return
+    if p.returncode:
+        raise GitError(f"git config: {p.stderr.strip()}")
+    keys = sorted({line.split("\t", 1)[1].split(" ", 1)[0] for line in p.stdout.splitlines()
+                   if line.split("\t", 1)[0] in ("local", "worktree")})
+    if keys:
+        raise GitError(f"repo-level git config sets {', '.join(keys)}; tq refuses to fetch or push with it. "
+                       "Move it to ~/.gitconfig or unset it.")
+
+
 def run(*args, cwd):
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if args[0] in ("fetch", "push"):
+        _check_config(cwd)
+    p = _git(*args, cwd=cwd)
     if p.returncode:
         raise GitError(f"git {' '.join(args)}: {p.stderr.strip()}")
     return p.stdout.strip()
@@ -54,8 +81,7 @@ def push(repo, path, branch, *, force=False):
     with _locks[str(Path(repo))]:
         lease = []
         if force:
-            p = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}"],
-                               cwd=path, capture_output=True, text=True)
+            p = _git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}", cwd=path)
             lease = [f"--force-with-lease=refs/heads/{branch}:{p.stdout.strip() if p.returncode == 0 else ''}"]
         run("push", "-q", *lease, "-u", "origin", branch, cwd=path)
 
@@ -69,7 +95,7 @@ def rebase(repo, path, onto):
     (the rebase is left in progress for an agent)."""
     with _locks[str(Path(repo))]:
         run("fetch", "-q", "origin", cwd=repo)
-    p = subprocess.run(["git", "rebase", onto], cwd=path, capture_output=True, text=True)
+    p = _git("rebase", onto, cwd=path)
     if p.returncode == 0:
         return []
     files = run("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
@@ -86,6 +112,7 @@ def rebase_in_progress(path):
 def delete_branch(repo, branch):
     """Delete a merged tq branch locally and on origin; missing branches are fine."""
     with _locks[str(Path(repo))]:
+        _check_config(repo)
         for args in (("branch", "-D", branch), ("push", "-q", "origin", "--delete", branch)):
             try:
                 run(*args, cwd=repo)
