@@ -78,3 +78,13 @@ test("runtime in minutes", () => {
 test("prs of a task", () => {
   assert.deepEqual(prsFor({ prs: [{ id: 1, task_id: 2 }, { id: 3, task_id: 4 }] }, 2).map(p => p.id), [1]);
 });
+
+test("approving tasks show in the approved column", () => {
+  const cols = columns({ tasks: [{ id: 1, state: "approving" }] });
+  assert.deepEqual(cols.find(c => c.state === "approved").tasks.map(t => t.id), [1]);
+});
+
+test("a failed approval offers approve to resume it", () => {
+  assert.deepEqual(actionsFor({ state: "approving", error: "approve failed: x" }), ["approve"]);
+  assert.deepEqual(actionsFor({ state: "approving" }), []);
+});

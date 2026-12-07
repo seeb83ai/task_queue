@@ -107,7 +107,7 @@ Rules:
 
 ## 4. State machine
 
-States: `proposed, rejected, new, planning, planned, approved, implementing, in_review, mergeable, done, cancelled, failed`.
+States: `proposed, rejected, new, planning, planned, approving, approved, implementing, in_review, mergeable, done, cancelled, failed`.
 
 | From | To | Trigger |
 |---|---|---|
@@ -117,7 +117,8 @@ States: `proposed, rejected, new, planning, planned, approved, implementing, in_
 | `new` | `planning` | plan step claims (`plan_mode` full/light) |
 | `new` | `planned` | plan step builds the plan itself (`plan_mode` none) |
 | `planning` | `planned` | `tq plan submit` with a valid plan |
-| `planned` | `approved` | `tq approve`, or `auto_approve_plans` |
+| `planned` | `approving` | `tq approve`, or `auto_approve_plans` (claim) |
+| `approving` | `approved` | all tickets created, deps written |
 | `planned` | `new` | `tq replan [--reason]` (the reason becomes a note) |
 | `approved` | `implementing` | implement step claims (not blocked, not paused) |
 | `approved` | `done` | container task without own PRs: all subtasks done |
@@ -161,7 +162,12 @@ subtasks:                             # optional
 
 Validation in `plan.parse(text, repos) -> Plan`: YAML frontmatter, unique keys, known repos, `depends_on` and `blocked_by` resolve, no cycles, and there is a `## PR <key>` section for each PR and a `## Subtask <key>` section for each subtask. On an error it raises `PlanError` with all problems listed, so the agent can fix them in one go.
 
-On approve (`steps/plan.approve`): create the ticket for an idea that has no ticket (tracker of the first PR's repo instance), create the subtask tickets, insert the `prs` and `deps` rows, set the subtasks to `approved` (each gets its own section as its `plan_md`), and comment the plan on the ticket.
+On approve (`actions.approve`), in three steps:
+1. Claim, in one short `BEGIN IMMEDIATE` without network calls: re-read the task; if it is `planned`, set it to `approving` and insert its `prs` rows, the subtask rows (`approving`, no `ext_ref`, each with its own section as its `plan_md`) with their `prs` rows, and the deps between sibling subtasks.
+2. Tickets, outside any transaction: create the ticket for an idea that has no ticket (tracker of the first PR's repo instance), then each subtask ticket that has no `ext_ref` yet. Each ref is written right after its ticket exists. Import unknown external blockers (`proposed`). Comment the plan on the ticket.
+3. Finish, in one short `BEGIN IMMEDIATE`: insert the deps on external blockers and set the task and its subtasks to `approved`.
+
+If step 2 or 3 fails, the task stays `approving` with `error` set; created tickets keep their refs. `tq approve` on such a task resumes: it creates only the missing tickets. While a task is `approving` with no `error`, approve refuses it, sync imports nothing from its instance, and the sync refresh skips it. A crash (kill) in step 2 leaves it in that state: `tq cancel` is the escape; it also cancels the `approving` subtasks.
 
 `plan_mode: none`: the service builds `prs: [{key: main, repo: <task.repo>}]` and the body as `## Spec` / `## PR main`.
 

@@ -103,3 +103,181 @@ def test_approve_pulls_unknown_external_blocker(env, setup):
     ext = next(t for t in store.list_tasks(db) if t["ext_ref"] == "file:ext")
     assert ext["state"] == "proposed"
     assert any(d["blocked_by_id"] == ext["id"] for d in store.list_table(db, "deps"))
+
+
+def _ticket_files(env):
+    return sorted(p.stem for p in (env / "tickets").glob("*.md"))
+
+
+def _blocking(monkeypatch, name, when):
+    """Wrap Files.<name>: the first call for which when(*args) holds sets `entered` and waits for `release`."""
+    import threading
+    from tq.platforms.files import Files
+    entered, release, real = threading.Event(), threading.Event(), getattr(Files, name)
+
+    def wrapped(self, *args, **kw):
+        if when(*args) and not entered.is_set():
+            entered.set()
+            assert release.wait(10)
+        return real(self, *args, **kw)
+    monkeypatch.setattr(Files, name, wrapped)
+    return entered, release
+
+
+def _in_thread(fn, *args):
+    import threading
+    box = {}
+
+    def run():
+        try:
+            fn(*args)
+        except Exception as e:  # noqa: BLE001 – re-raised by the test
+            box["error"] = e
+    t = threading.Thread(target=run)
+    t.start()
+    return t, box
+
+
+def test_parallel_approvals_create_one_set_of_tickets(env, setup, monkeypatch):
+    db, cfg, tid = setup
+    other = store.add_task(db, title="Other", source="user", state="approved")
+    store.update_task(db, tid, error="tracker event blocked: stale")    # an old error is no resume claim
+    entered, release = _blocking(monkeypatch, "create", lambda *a: True)
+    db_a, db_b = store.connect(env / "tq.db"), store.connect(env / "tq.db")
+    t, box = _in_thread(actions.act, db_a, cfg, tid, "approve")
+    try:
+        assert entered.wait(10)
+        assert store.claim(db_b, other, from_state="approved", to_state="implementing", role="implement")
+        with pytest.raises(actions.Invalid):
+            actions.act(db_b, cfg, tid, "approve")
+    finally:
+        release.set()
+        t.join()
+    assert "error" not in box
+    assert len(_ticket_files(env)) == 3
+    assert {t["state"] for t in store.list_tasks(db) if tid in (t["id"], t["parent_id"])} == {"approved"}
+
+
+def test_sync_does_not_import_tickets_during_an_approval(env, setup, monkeypatch):
+    from tq.steps import sync
+    db, cfg, tid = setup
+    del cfg["instances"]["github"]
+    cfg["instances"]["files"]["import"] = True
+    from tq.platforms.files import Files
+    real, entered, release = Files.create, *_blocking(monkeypatch, "comment", lambda *a: False)
+
+    def create(self, title, body, parent=None, project=None):
+        ref = real(self, title, body, parent=parent, project=project)
+        if parent and not entered.is_set():      # first subtask ticket exists, its ref is not written yet
+            entered.set()
+            assert release.wait(10)
+        return ref
+    monkeypatch.setattr(Files, "create", create)
+    t, box = _in_thread(actions.act, store.connect(env / "tq.db"), cfg, tid, "approve")
+    try:
+        assert entered.wait(10)
+        sync.tick(db, cfg)
+    finally:
+        release.set()
+        t.join()
+    assert "error" not in box
+    sync.tick(db, cfg)
+    refs = [t["ext_ref"] for t in store.list_tasks(db)]
+    assert sorted(r for r in refs if r) == sorted(f"file:{s}" for s in _ticket_files(env))
+    assert len(refs) == 3 and store.get_task(db, tid)["state"] == "approved"
+
+
+def test_blocker_import_holds_no_lock(env, setup, monkeypatch):
+    import time
+    db, cfg, tid = setup
+    (env / "tickets").mkdir(exist_ok=True)
+    (env / "tickets" / "ext.md").write_text("---\ntitle: External\n---\nx\n")
+    store.update_task(db, tid, plan_md=PLAN.replace("blocked_by: [cfg]", "blocked_by: [cfg, file:ext]"))
+    other = store.add_task(db, title="Other", source="user", state="approved")
+    entered, release = _blocking(monkeypatch, "fetch", lambda ref: ref == "file:ext")
+    t, box = _in_thread(actions.act, store.connect(env / "tq.db"), cfg, tid, "approve")
+    try:
+        assert entered.wait(10)
+        start = time.monotonic()
+        assert store.claim(store.connect(env / "tq.db"), other, from_state="approved", to_state="implementing",
+                           role="implement")
+        assert time.monotonic() - start < 1
+    finally:
+        release.set()
+        t.join()
+    assert "error" not in box
+    assert store.get_task(db, tid)["state"] == "approved"
+
+
+def test_approve_resumes_after_a_tracker_failure(env, setup, monkeypatch):
+    from tq.platforms.files import Files
+    db, cfg, tid = setup
+    real = Files.create
+
+    def failing(self, title, body, parent=None, project=None):
+        if title == "Document limits":
+            raise RuntimeError("tracker down")
+        return real(self, title, body, parent=parent, project=project)
+    monkeypatch.setattr(Files, "create", failing)
+    with pytest.raises(RuntimeError):
+        actions.act(db, cfg, tid, "approve")
+    task = store.get_task(db, tid)
+    assert task["state"] == "approving" and "tracker down" in task["error"]
+    subs = [t for t in store.list_tasks(db) if t["parent_id"] == tid]
+    assert len(subs) == 2 and all(s["state"] == "approving" for s in subs)
+    assert len(_ticket_files(env)) == 2
+
+    store.update_task(db, tid, error=None)          # an approval is running
+    with pytest.raises(actions.Invalid, match="approving"):
+        actions.act(db, cfg, tid, "approve")
+    store.update_task(db, tid, error="tracker down")
+
+    monkeypatch.setattr(Files, "create", real)
+    actions.act(db, cfg, tid, "approve")
+    assert len(_ticket_files(env)) == 3
+    task = store.get_task(db, tid)
+    assert (task["state"], task["error"]) == ("approved", None)
+    assert {t["state"] for t in store.list_tasks(db) if t["parent_id"] == tid} == {"approved"}
+    assert len(store.list_table(db, "deps")) == 1
+
+
+def test_failed_approval_blocks_imports_only_until_cancel(env, setup, monkeypatch):
+    from tq.platforms.files import Files
+    from tq.steps import sync
+    db, cfg, tid = setup
+    del cfg["instances"]["github"]
+    cfg["instances"]["files"]["import"] = True
+    real = Files.create
+
+    def failing(self, title, body, parent=None, project=None):
+        if title == "Document limits":
+            raise RuntimeError("tracker down")
+        return real(self, title, body, parent=parent, project=project)
+    monkeypatch.setattr(Files, "create", failing)
+    with pytest.raises(RuntimeError):
+        actions.act(db, cfg, tid, "approve")
+    actions.act(db, cfg, tid, "cancel")
+    (env / "tickets" / "bug.md").write_text("---\ntitle: Bug\n---\nx\n")
+    sync.tick(db, cfg)
+    assert any(t["ext_ref"] == "file:bug" for t in store.list_tasks(db))
+    assert {t["state"] for t in store.list_tasks(db) if t["parent_id"] == tid} == {"cancelled"}
+
+
+def test_retry_keeps_a_failed_approval_resumable(env, setup, monkeypatch):
+    from tq.platforms.files import Files
+    db, cfg, tid = setup
+    real = Files.create
+
+    def failing(self, title, body, parent=None, project=None):
+        if title == "Document limits":
+            raise RuntimeError("tracker down")
+        return real(self, title, body, parent=parent, project=project)
+    monkeypatch.setattr(Files, "create", failing)
+    with pytest.raises(RuntimeError):
+        actions.act(db, cfg, tid, "approve")
+    store.update_task(db, tid, attention="auto approve failed")
+    actions.act(db, cfg, tid, "retry")
+    assert store.get_task(db, tid)["attention"] is None
+    monkeypatch.setattr(Files, "create", real)
+    actions.act(db, cfg, tid, "approve")
+    assert len(_ticket_files(env)) == 3 and store.get_task(db, tid)["state"] == "approved"

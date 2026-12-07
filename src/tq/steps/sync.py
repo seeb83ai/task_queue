@@ -87,6 +87,11 @@ def tick(db, cfg):
         except Exception as e:  # noqa: BLE001 – one broken tracker must not stop the others
             log.warning("search on %s failed: %s", name, e)
             continue
+        # an approval creates tickets whose refs are not written yet; search() ran first, so a later one is not in refs
+        if db.execute("SELECT 1 FROM tasks WHERE instance=? AND state='approving' AND error IS NULL "
+                      "AND source NOT LIKE 'plan:%'",
+                      (name,)).fetchone():
+            continue
         for ref in refs:
             if not db.execute("SELECT 1 FROM tasks WHERE instance=? AND ext_ref=?", (name, ref)).fetchone():
                 try:
@@ -94,7 +99,7 @@ def tick(db, cfg):
                 except Exception as e:  # noqa: BLE001 – one broken ticket must not stop the others; no task yet
                     log.warning("import of %s on %s failed: %s", ref, name, e)
     store.update_epics(db, cfg)
-    open_states = tuple(set(store.STATES) - store.TERMINAL)
+    open_states = tuple(set(store.STATES) - store.TERMINAL - {"approving"})   # link() would import its new subtickets
     confirmed = []
     for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states}").fetchall():
         who = guarded(db, cfg, "refresh", task["id"], task["id"], refresh, db, cfg, dict(task))
