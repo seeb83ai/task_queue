@@ -7,7 +7,8 @@ from tq import platforms
 from tq.models import Comment, PRStatus, Ticket
 
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # author_associations whose approval or change request counts
-RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
+RED = {"failure", "timed_out", "cancelled", "action_required"}
+INFRA = "startup_failure"   # the workflow never started (Actions outage): not a code failure
 
 
 def split_ref(ref):
@@ -130,6 +131,21 @@ class GitHub:
     def _checks(self, project, sha):
         return self._get(f"/repos/{project}/commits/{sha}/check-runs")["check_runs"]
 
+    def _workflow_runs(self, project, sha):
+        """[] when the token cannot read Actions (403) or Actions is off (404): never fail status() for it."""
+        r = self.http.get(f"/repos/{project}/actions/runs", params={"per_page": 100, "head_sha": sha})
+        if r.status_code in (403, 404):
+            return []
+        r.raise_for_status()
+        return r.json()["workflow_runs"]
+
+    def rerun_ci(self, project, sha):
+        """Re-run the workflow runs of sha that did not start. Returns how many."""
+        failed = [r for r in self._workflow_runs(project, sha) if r.get("conclusion") == INFRA]
+        for r in failed:
+            self._send("POST", f"/repos/{project}/actions/runs/{r['id']}/rerun")
+        return len(failed)
+
     def status(self, project, number, since):
         pr = self._get(f"/repos/{project}/pulls/{number}")
         runs = self._checks(project, pr["head"]["sha"])
@@ -141,6 +157,9 @@ class GitHub:
             ci = "pending"
         else:
             ci = "green" if runs or legacy else "none"
+            # an outage can leave /check-runs empty or partial: the workflow runs show startup_failure
+            if any(r.get("conclusion") == INFRA for r in runs + self._workflow_runs(project, pr["head"]["sha"])):
+                ci = "infra"
         latest = {}
         for rv in self._get(f"/repos/{project}/pulls/{number}/reviews"):
             if rv["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):

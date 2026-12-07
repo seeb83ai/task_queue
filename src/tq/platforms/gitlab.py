@@ -122,7 +122,7 @@ class GitLab:
         pipeline = head.get("status")
         ci = CI.get(pipeline) or ("pending" if pipeline in PENDING else "none")
         if head and head.get("sha") != mr.get("sha"):
-            ci = "none"         # the pipeline belongs to an older commit: watch waits ci_none_grace_s, then needs_user
+            ci = "none"         # the pipeline belongs to an older commit: watch waits ci_none_grace_s, then a note, tq keeps polling
         discussions = self._get(self._mr(project, iid) + "/discussions")
         open_threads = sum(1 for d in discussions
                            if any(n.get("resolvable") and not n.get("resolved") for n in d["notes"]))

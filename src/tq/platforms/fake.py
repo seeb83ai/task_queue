@@ -49,6 +49,15 @@ class Fake(Files):
     def ci_log(self, project, number, max_lines=200):
         return "\n".join(self._pr(number).get("log", "").splitlines()[-max_lines:])
 
+    def rerun_ci(self, project, sha):
+        prs = self.prs()
+        p = next((p for p in prs if p.get("sha") == sha), None) or next(p for p in prs if p["project"] == project)
+        p["reruns"] = p.get("reruns", []) + [sha]
+        self._save(prs)
+        if p.get("rerun_error"):
+            raise RuntimeError(p["rerun_error"])
+        return 1
+
     def mark_ready(self, project, number):
         self.set_pr(number, draft=False)
 

@@ -79,7 +79,7 @@ workflow:
   check_timeout: 600           # step 3: seconds per check command; a timeout counts as a failed attempt
   check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
-  ci_none_grace_s: 600         # no CI status on a new head after this -> needs_user
+  ci_none_grace_s: 600         # no CI (or GitHub startup_failure) on a new head after this -> note, one re-run of startup_failure, keeps polling
   item_retries: 5              # one failing PR/run/reply/ticket: retries with backoff, then needs_user
   pr_draft_until_ci_green: true
   branch_pattern: "tq/{key}-{slug}"

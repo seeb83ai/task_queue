@@ -131,12 +131,8 @@ def poll(db, cfg, pr):
     if st.behind or st.conflict:
         rebase(db, cfg, pr, repo, max_rounds)
         return
-    if st.ci == "none":
-        grace = cfg.get("workflow", {}).get("ci_none_grace_s", 600)
-        store.update_task(db, pr["task_id"],
-                          attention=f"PR {pr['url']}: no CI on {(pr['head_sha'] or '?')[:8]} after {grace}s")
-        db.execute("UPDATE prs SET state='ready' WHERE id=? AND state='mergeable'", (pr["id"],))
-        return
+    if st.ci in ("none", "infra"):                     # never parks the PR: it stays ready and tq keeps polling
+        ci_stalled(db, cfg, pr, vcs, project, st.ci)
     if st.ci == "red":
         if pr["fix_rounds"] >= max_rounds:
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, CI still red")
@@ -174,11 +170,38 @@ def poll(db, cfg, pr):
     db.execute("UPDATE prs SET state=? WHERE id=?", ("mergeable" if mergeable(st, inst) else "ready", pr["id"]))
 
 
+def ci_stalled(db, cfg, pr, vcs, project, ci):
+    """No CI, or CI that did not start (infra), after the grace: one re-run of infra, notes once per head SHA."""
+    sha8 = (pr["head_sha"] or "?")[:8]
+    prefix = f"PR {pr['url']}: "
+
+    def note_once(text, key):
+        if not db.execute("SELECT 1 FROM notes WHERE task_id=? AND text LIKE ?",
+                          (pr["task_id"], f"{prefix}{key}%")).fetchone():
+            actions.note(db, prefix + text, task_id=pr["task_id"])
+
+    if ci == "infra" and pr["ci_rerun_at"] is None:
+        db.execute("UPDATE prs SET ci_rerun_at=? WHERE id=?", (store.now(), pr["id"]))   # before: never twice
+        try:                                           # ci_rerun_at makes this once per head: no note_once
+            n = vcs.rerun_ci(project, pr["head_sha"])
+            text = f"CI on {sha8} did not start (startup_failure); re-ran {n} workflow run(s) once"
+        except Exception as e:  # noqa: BLE001 – a re-run error is a note, never attention
+            text = f"CI on {sha8} did not start (startup_failure); re-run failed: {e}"
+        actions.note(db, (prefix + text)[:500], task_id=pr["task_id"])
+    elif ci == "infra":
+        note_once(f"CI on {sha8} did not start after a re-run; re-run it on the platform, tq keeps polling",
+                  f"CI on {sha8} did not start after")
+    else:
+        grace = cfg.get("workflow", {}).get("ci_none_grace_s", 600)
+        note_once(f"no CI on {sha8} after {grace}s; tq keeps polling", f"no CI on {sha8} ")
+
+
 def effective_ci(ci, pr, cfg):
-    """No CI status on a fresh head is pending: GitHub shows no check-runs for a while after a push."""
+    """No CI status on a fresh head is pending: GitHub shows no check-runs for a while after a push.
+    infra (GitHub startup_failure) too: it can still recover by itself within the grace."""
     grace = cfg.get("workflow", {}).get("ci_none_grace_s", 600)
     age = datetime.fromisoformat(store.now()) - datetime.fromisoformat(pr["head_sha_at"])
-    if ci == "none" and age.total_seconds() < grace:
+    if ci in ("none", "infra") and age.total_seconds() < grace:
         return "pending"
     return ci
 

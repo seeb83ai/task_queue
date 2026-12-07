@@ -79,6 +79,7 @@ CREATE TABLE prs (
   fix_rounds INTEGER NOT NULL DEFAULT 0,
   head_sha TEXT,                           -- the commit that state and ci refer to
   head_sha_at TEXT,                        -- when head_sha became the head (starts the no-CI grace period)
+  ci_rerun_at TEXT,                        -- when tq re-ran startup_failure CI for head_sha
   pushed_sha TEXT,                         -- head SHA of the last tq push; force-push lease
   UNIQUE (task_id, key)
 );
@@ -218,7 +219,7 @@ Ref formats for `tq add`: `PROJ-123` (Jira, the project key must be configured),
                           closed: bool; author: str | None; content_hash: str
 @dataclass class Comment: id: str; author: str; is_bot: bool; body: str; path: str | None; line: int | None
 @dataclass class PRStatus: state: Literal["open","merged","closed"]; draft: bool
-                          ci: Literal["none","pending","green","red"]; approvals: int
+                          ci: Literal["none","pending","green","red","infra"]; approvals: int
                           changes_requested: bool; open_threads: int; behind: bool; conflict: bool
                           new_comments: list[Comment]; sha: str | None   # head commit
 
@@ -236,6 +237,7 @@ class Vcs(Protocol):
     def open_pr(self, repo, branch, base, title, body, draft=True) -> tuple[int, str]
     def status(self, repo, number, since_comment: str | None) -> PRStatus   # since_comment is inclusive (created_at >= since)
     def ci_log(self, repo, number, max_lines=200) -> str            # failed jobs only, tail
+    def rerun_ci(self, repo, sha) -> int                             # GitHub/Fake only: re-run startup_failure workflow runs; GitLab never returns infra
     def reply(self, repo, number, comment_id, text) -> str          # returns posted comment id
     def mark_ready(self, repo, number) -> None
     def merge(self, repo, number, method, native: bool, sha: str) -> bool   # the platform refuses if the head is not sha

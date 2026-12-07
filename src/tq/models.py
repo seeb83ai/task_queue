@@ -43,7 +43,7 @@ class Comment:
 class PRStatus:
     state: str              # open | merged | closed
     draft: bool
-    ci: str                 # none | pending | green | red
+    ci: str                 # none | pending | green | red | infra
     approvals: int = 0
     changes_requested: bool = False
     open_threads: int = 0

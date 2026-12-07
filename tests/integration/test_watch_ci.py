@@ -44,13 +44,77 @@ def test_no_ci_is_pending_within_grace(setup, fake_claude):
     assert store.get_task(db, tid)["attention"] is None
 
 
-def test_no_ci_after_grace_needs_user(setup, fake_claude):
+def _backdate(db):
+    db.execute("UPDATE prs SET head_sha_at='2000-01-01T00:00:00+00:00'")
+
+
+def _notes(db, tid, part):
+    return [r[0] for r in db.execute("SELECT text FROM notes WHERE task_id=?", (tid,)) if part in r[0]]
+
+
+def test_no_ci_then_green_never_parks(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
-    cfg["workflow"]["ci_none_grace_s"] = 0
     fake.set_pr(1, ci="none", draft=False, approvals=1)
     watch.tick(db, cfg)
-    assert "no CI" in store.get_task(db, tid)["attention"]
-    assert store.list_table(db, "prs")[0]["state"] != "mergeable"
+    assert store.list_table(db, "prs")[0]["ci"] == "pending"
+    assert not _notes(db, tid, "no CI") and store.get_task(db, tid)["attention"] is None
+    _backdate(db)
+    watch.tick(db, cfg)
+    watch.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None
+    assert store.list_table(db, "prs")[0]["state"] == "ready"
+    assert len(_notes(db, tid, "no CI")) == 1
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] == "mergeable"
+    assert store.get_task(db, tid)["attention"] is None
+
+
+def test_infra_reruns_once_then_green(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="infra")
+    watch.tick(db, cfg)
+    assert not fake.prs()[0].get("reruns") and store.list_table(db, "prs")[0]["ci"] == "pending"
+    _backdate(db)
+    watch.tick(db, cfg)
+    assert len(fake.prs()[0]["reruns"]) == 1 and len(_notes(db, tid, "re-ran")) == 1
+    watch.tick(db, cfg)
+    watch.tick(db, cfg)
+    assert len(fake.prs()[0]["reruns"]) == 1
+    assert len(_notes(db, tid, "after a re-run")) == 1
+    assert store.get_task(db, tid)["attention"] is None
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg)
+    assert fake.prs()[0]["draft"] is False
+
+
+def test_infra_rerun_error_is_a_note(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="infra", rerun_error="403 cannot be rerun")
+    _backdate(db)
+    watch.tick(db, cfg)
+    watch.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None
+    assert len(_notes(db, tid, "re-run failed: 403 cannot be rerun")) == 1
+    assert len(fake.prs()[0]["reruns"]) == 1
+
+
+def test_infra_never_starts_fix_agent(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="infra")
+    _backdate(db)
+    watch.tick(db, cfg)
+    assert not db.execute("SELECT 1 FROM runs WHERE role='fix_ci'").fetchone()
+
+
+def test_new_head_resets_rerun(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    fake.set_pr(1, ci="infra")
+    _backdate(db)
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["ci_rerun_at"] is not None
+    store.new_head(db, pr, "x")
+    assert store.list_table(db, "prs")[0]["ci_rerun_at"] is None
 
 
 def test_new_platform_sha_is_adopted_and_decided_next_round(setup, fake_claude):
