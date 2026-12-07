@@ -64,7 +64,9 @@ const prio = p => `<span class="prio ${esc(p).toLowerCase()}" title="Priority ${
 const chip = b => `<span class="chip ${b.kind}" title="${esc(b.text)}">${esc(b.text)}</span>`;
 
 function renderBoard(state) {
-  document.getElementById("board").innerHTML = columns(state).map(c => `
+  const board = document.getElementById("board");
+  const scroll = Object.fromEntries([...board.querySelectorAll("[data-column]")].map(c => [c.dataset.column, c.querySelector(".cards").scrollTop]));
+  board.innerHTML = columns(state).map(c => `
     <section class="column" data-column="${c.state}">
       <h2>${c.state.replace("_", " ")} <span>${c.tasks.length}</span></h2>
       <div class="cards">${c.tasks.map(t => `<article class="card${TERMINAL.includes(t.state) ? " finished" : ""}" data-open="${t.id}" tabindex="0">
@@ -74,6 +76,7 @@ function renderBoard(state) {
         ${actionsFor(t).length ? `<div class="card-actions">${actionsFor(t).map(a => button(a, t.id)).join("")}</div>` : ""}
         </article>`).join("")}</div>
     </section>`).join("");
+  board.querySelectorAll("[data-column]").forEach(c => { c.querySelector(".cards").scrollTop = scroll[c.dataset.column] || 0; });
 }
 
 function renderAgents(state) {
