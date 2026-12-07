@@ -24,7 +24,7 @@ def parser():
     sub.add_parser("install-service", help="write a systemd user unit for autostart")
     a = sub.add_parser("add", help="add an idea or ticket")
     a.add_argument("input")
-    a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"], default="P2")
+    a.add_argument("--priority", choices=["P0", "P1", "P2", "P3"])
     a.add_argument("--repo", help="target repo name")
     a.add_argument("--plan", choices=["full", "light", "none"], help="planning depth (default: workflow.plan_mode)")
     a.add_argument("--proposed", action="store_true", help="put into the inbox")
