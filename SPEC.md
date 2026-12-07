@@ -196,7 +196,7 @@ tq repo add <path> [--no-agent] [--yes --trust-checks] | tq repo list
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
-In agent context (the first 8 characters of `CLAUDE_CODE_SESSION_ID` match `runs.session_id` of a run) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
+An agent holds no tokens, so `tq add <ref>` there works only for instances without a token (`files`); for a token-backed instance it exits 1 with `<X> is not set`. In agent context (the first 8 characters of `CLAUDE_CODE_SESSION_ID` match `runs.session_id` of a run) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
 
 Agent commands (the session id identifies the run, the task and the PR, so no ids are needed; the newest run with that `session_id` wins):
 ```
@@ -260,7 +260,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned (defense in depth: this has no effect on `--bg` sessions, see [Environment of background sessions](#environment-of-background-sessions); tq blanks the names below in the session through `--settings` `env`, passed on every start and resume): it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 
@@ -385,7 +385,15 @@ of the process that ran `claude --bg`. Consequences:
     is the session's boot time).
   - Limits: an agent under the same uid can still set `CLAUDE_CODE_SESSION_ID` or open the DB. The goal is only
     that one agent's `tq done` never finishes another run by accident.
-- **Removing tokens from the environment has no effect**: agents see the background service's environment.
+- **Removing tokens from the launcher's environment has no effect**: agents see the background service's
+  environment. An `env` block in `--settings` does reach the session, and an empty value overrides the service's
+  value. Measured 2026-12-07, Claude Code 2.1.339: `--settings '{"env":{"USER":"","LOGNAME":""}}'` gives the session's
+  Bash `USER=` and `LOGNAME=` (set, empty). tq's `platforms.token()` treats an empty value as not set, and `gh` treats
+  an empty `GH_TOKEN`/`GITHUB_TOKEN` as unset. So tq blanks its own names through `--settings` `env` (see "Rules tq
+  applies"): every `instances.*.*_env` value plus `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `JIRA_TOKEN`. It does
+  not blank the generic `*_TOKEN`/`*_KEY`/`*_CREDENTIALS` pattern of `clean_env`: the settings env also reaches
+  Claude Code's own process, and blanking `AWS_SECRET_ACCESS_KEY` or `GOOGLE_APPLICATION_CREDENTIALS` would break
+  Bedrock/Vertex auth. `ANTHROPIC_*` and `CLAUDE_*` are never blanked.
   `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
   GitHub.
 - **Decided model:** wrapping the launcher in bwrap or a container isolates nothing, because the session runs in
@@ -427,6 +435,7 @@ Rules tq applies (`agents.claude_settings`, default unset; passed as `--settings
   hook would run in your own checkout).
 - It appends to `filesystem.denyRead`: `~/.ssh`, `~/.config/gh`, `~/.claude/.credentials.json` and the tq env file.
   The tq config folder stays readable: agent `tq` commands read `config.yaml` and `repos.yaml` there.
+- `env`: tq sets to `""` every value of an `instances.*.*_env` key plus `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `JIRA_TOKEN`, except names starting with `ANTHROPIC_`/`CLAUDE_`. These blanks override the same names in `agents.claude_settings.env`; other entries stay.
 - Only existing paths go into allowWrite/denyWrite (a missing path can break bwrap setup). Config entries stay first.
 - `agents.start` raises `AgentError` on Linux when `bwrap` or `socat` is not on PATH, so `fail_start` shows the reason.
 - Ceiling: the DB folder (`~/.tq`) also holds other tasks' worktrees, so a sandboxed agent can write them and the DB.

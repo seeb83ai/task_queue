@@ -87,7 +87,7 @@ Enforced by Claude Code when `agents.claude_settings.sandbox.enabled` (Linux: `a
 Not enforced:
 - The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.
 - In `auto` mode, the classifier can approve any unlisted command, including test runners that run repo code.
-- `claude --bg` sessions run with the background service's environment and your `gh` login, not the cleaned one.
+- `claude --bg` sessions run with the background service's environment. tq blanks its own token variables there; other variables of that environment and your `gh` login stay visible.
 - Agents can read `~/.config/tq/env` and `~/.ssh` through Bash. The `Read(...)` denies cover only the Read tool.
 - tq does not verify `agents.sandbox: true`. Recommended: turn on the Claude sandbox (bwrap + socat), or run tq as
   a separate user or in a container.
