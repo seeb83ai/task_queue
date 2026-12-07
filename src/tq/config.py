@@ -70,6 +70,10 @@ def opens(d, h):
 
 def validate(cfg):
     """Refuse sandbox allowedDomains that open a host where an instance token works. Lists every bad entry."""
+    offline = [r.get("name") for r in cfg.get("repos") or [] if r.get("check_network", True) is False]
+    if offline and not (cfg.get("workflow") or {}).get("check_sandbox", True):
+        raise ConfigError(f"repos {', '.join(map(str, offline))}: check_network: false needs the check sandbox. "
+                          "Set workflow.check_sandbox: true or remove check_network: false.")
     sb = ((cfg.get("agents") or {}).get("claude_settings") or {}).get("sandbox") or {}
     domains = [str(d).lower() for d in (sb.get("network") or {}).get("allowedDomains") or []]
     hosts = sorted(token_hosts(cfg))

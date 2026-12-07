@@ -68,7 +68,7 @@ Enforced by tq:
   and refuses to fetch or push when repo-level config sets an SSH command, askpass, git proxy,
   credential helper or upload/receive-pack. The user's own repo hooks do not run for tq's fetch, push and rebase.
 - Checks run in bubblewrap with a private `/proc`, `/tmp` and `$XDG_RUNTIME_DIR`. The listed credential paths
-  (`~/.ssh`, `~/.config/gh`, `~/.claude`, ...), the tq config dir and the DB are hidden. The network stays open.
+  (`~/.ssh`, `~/.config/gh`, `~/.claude`, ...), the tq config dir and the DB are hidden. The network stays open unless the repo sets `check_network: false`.
   Add paths with `workflow.check_hide`.
 
 Enforced by Claude Code (sandbox, needs `bwrap` and `socat`; sessions do not start without them):
