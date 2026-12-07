@@ -162,3 +162,34 @@ def test_submit_plan_cancelled_task_is_invalid(db, monkeypatch):
     with pytest.raises(actions.Invalid):
         actions.submit_plan(db, {}, "x")
     assert store.get_task(db, tid)["plan_md"] is None
+
+
+
+def test_add_rejects_bad_priority_and_unknown_repo(db):
+    with pytest.raises(actions.Invalid, match="priority"):
+        actions.add(db, "x", priority="P9")
+    with pytest.raises(actions.Invalid, match="unknown repo nope"):
+        actions.add(db, "x", repo="nope", cfg={"repos": [{"name": "api", "path": "/x"}]})
+    assert store.list_tasks(db) == []
+
+
+def test_add_stores_known_repo(db):
+    tid = actions.add(db, "x", repo="api", priority="P1", cfg={"repos": [{"name": "api", "path": "/x"}]})
+    assert (store.get_task(db, tid)["repo"], store.get_task(db, tid)["priority"]) == ("api", "P1")
+
+
+@pytest.mark.parametrize("tracker_prio, expected", [("P0", "P0"), (None, "P3")])
+def test_import_ticket_priority_tracker_wins_else_fallback(db, monkeypatch, tracker_prio, expected):
+    from tq import platforms
+    from tq.models import Ticket
+
+    class Fake:
+        def fetch(self, ref):
+            return Ticket(ref=ref, instance="i", title="T", priority=tracker_prio)
+
+        def repo_for(self, ref):
+            return None
+    monkeypatch.setattr(platforms, "get", lambda cfg, name: Fake())
+    monkeypatch.setattr(platforms, "resolve", lambda cfg, text: ("i", "ABC-1"))
+    tid = actions.add(db, "ABC-1", priority="P3")
+    assert store.get_task(db, tid)["priority"] == expected

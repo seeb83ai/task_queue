@@ -33,8 +33,9 @@
   nav a { color: var(--muted); text-decoration: none; padding: 3px 10px; border-radius: 5px; font-weight: 500; }
   nav a:hover { color: var(--text); }
   nav a.active { color: var(--text); background: var(--card); box-shadow: var(--shadow); }
-  header form { flex: 1; display: flex; }
-  header input { width: 100%; max-width: 480px; height: 30px; padding: 0 10px 0 30px; border: 1px solid var(--line); border-radius: 7px;
+  header form { flex: 1; display: flex; gap: 6px; align-items: center; }
+  header form select { height: 30px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font: inherit; }
+  header input { width: 100%; max-width: 480px; min-width: 0; height: 30px; padding: 0 10px 0 30px; border: 1px solid var(--line); border-radius: 7px;
                  background: var(--card) no-repeat 10px center / 12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1v10M1 6h10' stroke='%239a9ea8' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
                  color: var(--text); font: inherit; }
   header input::placeholder { color: var(--faint); }
@@ -132,7 +133,9 @@
 <header>
   <span class="brand">tq</span>
   <nav><a href="#board">Board</a><a href="#agents">Agents</a><a href="#prs">PRs</a></nav>
-  <form id="add"><input name="input" placeholder="Idea, ticket ref or URL" aria-label="Add idea or ticket" autocomplete="off"></form>
+  <form id="add"><input name="input" placeholder="Idea, ticket ref or URL" aria-label="Add idea or ticket" autocomplete="off">
+    <select name="repo" aria-label="Repository"><option value="">auto discover</option></select>
+    <select name="priority" aria-label="Priority"><option>P0</option><option>P1</option><option selected>P2</option><option>P3</option></select></form>
   <span id="limits"></span>
   <button id="pause" type="button">pause all</button>
 </header>

@@ -42,6 +42,7 @@ def state(db, cfg, u):
     tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
     return {"tasks": tasks, "prs": store.list_table(db, "prs"),
             "runs": runs, "rate_limited_until": store.get_meta(db, "rate_limited_until"),
+            "repos": [r["name"] for r in (cfg or {}).get("repos") or []],
             "paused": bool(store.get_meta(db, "paused")),
             "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
                        for step, roles in STEP_ROLES.items()},
@@ -154,11 +155,11 @@ def start(db_path, host, port, cfg=None):
             m = re.fullmatch(r"/api/tasks/(\d+)/(\w+)", path)
             if path not in ("/api/tasks", "/api/pause", "/api/resume") and not m:
                 return 404, {"error": "not found"}
-            body = self.body({"/api/tasks": {"input", "priority"}}.get(path, ACTION_KEYS if m else set()))
+            body = self.body({"/api/tasks": {"input", "priority", "repo"}}.get(path, ACTION_KEYS if m else set()))
             with contextlib.closing(store.connect(db_path)) as db:
                 if path == "/api/tasks":
                     tid = actions.add(db, body.get("input", ""), priority=body.get("priority", "P2"),
-                                      source="user", cfg=cfg or {})
+                                      repo=body.get("repo") or None, source="user", cfg=cfg or {})
                     return 201, {"id": tid}
                 if m:
                     actions.act(db, cfg or {}, int(m[1]), m[2], **body)

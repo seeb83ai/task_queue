@@ -11,10 +11,10 @@ from tq import store, web
 
 
 @pytest.fixture
-def server(env):
+def server(env, cfg):
     db = store.connect(env / "tq.db")
     store.add_task(db, title="hello", source="user", state="new")
-    srv = web.start(env / "tq.db", host="127.0.0.1", port=0)
+    srv = web.start(env / "tq.db", host="127.0.0.1", port=0, cfg=cfg)
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
 
@@ -325,3 +325,29 @@ def test_usage_is_single_flight_and_outside_any_web_lock(server, monkeypatch):
             t.join()
     assert [o["usage"] for o in out] == [{"session_pct": 7.0, "weekly_pct": 8.0}] * 2
     assert len(calls) == 1
+
+
+def task_row(server, tid):
+    return json.loads(get(f"{server}/api/tasks/{tid}")[2])
+
+
+def test_state_has_repos(server):
+    assert json.loads(get(server + "/api/state")[2])["repos"] == ["api"]
+
+
+def test_post_repo_and_priority(server):
+    tid = post(server + "/api/tasks", {"input": "idea", "repo": "api", "priority": "P1"})[1]["id"]
+    t = task_row(server, tid)
+    assert (t["repo"], t["priority"]) == ("api", "P1")
+
+
+def test_post_empty_repo_is_null(server):
+    tid = post(server + "/api/tasks", {"input": "idea", "repo": ""})[1]["id"]
+    assert task_row(server, tid)["repo"] is None
+
+
+@pytest.mark.parametrize("body", [{"input": "x", "repo": "nope"}, {"input": "x", "priority": "P9"}])
+def test_post_invalid_is_400(server, body):
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(server + "/api/tasks", body)
+    assert e.value.code == 400

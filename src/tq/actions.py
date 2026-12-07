@@ -24,6 +24,10 @@ PRIORITIES = ("P0", "P1", "P2", "P3")
 
 
 def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
+    if priority not in ("P0", "P1", "P2", "P3"):
+        raise Invalid("priority must be P0..P3")
+    if repo and repo not in config.repos(cfg or {}):
+        raise Invalid(f"unknown repo {repo}")
     text = text.strip()
     if not text:
         raise Invalid("input is empty")
@@ -35,7 +39,8 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
     state = "proposed" if proposed else "new"
     plan_mode = plan_mode or (cfg or {}).get("workflow", {}).get("plan_mode", "light")
     if "\n" not in text and (found := platforms.resolve(cfg or {}, text)):
-        tid = import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo)
+        tid = import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo,
+                            priority=priority)
         store.update_task(db, tid, plan_mode=plan_mode)
         return tid
     title = text.splitlines()[0][:120]
@@ -49,7 +54,7 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
                           plan_mode=plan_mode)
 
 
-def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
+def import_ticket(db, cfg, instance, ref, *, source, state, repo=None, priority="P2"):
     found = db.execute("SELECT id FROM tasks WHERE instance=? AND ext_ref=?", (instance, ref)).fetchone()
     if found:
         raise Invalid(f"{ref} already imported as task {found[0]}")
@@ -71,7 +76,7 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
         if repo is None:
             attention = f"no repo for {ref.split('-')[0]}: add it to project_repos of instance {instance}"
     tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
-                         priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash,
+                         priority=t.priority or priority, instance=instance, ext_ref=ref, content_hash=t.content_hash,
                          refreshed_state=state,
                          kind="epic" if t.is_epic else "task")
     if gated:

@@ -299,7 +299,7 @@ The `rate-limit` loop runs first in each daemon round, so resumes go before new 
 |---|---|---|
 | GET | `/` | `index.html` with the token |
 | GET | `/dashboard.js` | static |
-| GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only), usage, paused}` |
+| GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only), usage, paused, repos (configured repo names)}` |
 | GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
 | POST | `/api/tasks` | `{input, repo?, priority?, plan_mode?}` → same as `tq add` |
 | POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, unblock, cancel, pause, resume; `priority` with `{priority}` |

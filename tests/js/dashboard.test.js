@@ -113,3 +113,12 @@ test("badges shows rate limited instead of run badge", () => {
   const state = { runs: [{ task_id: 1, result: "rate_limited" }] };
   assert.deepEqual(badges(state, { id: 1, state: "implementing" }), [{ kind: "limited", text: "rate limited" }]);
 });
+
+test("repoOptions: auto discover first, selected marked, names escaped", async () => {
+  const { repoOptions } = await import("../../src/tq/static/dashboard.js");
+  const html = repoOptions(["api", "a<b"], "api");
+  assert.ok(html.startsWith('<option value="">auto discover</option>'));
+  assert.match(html, /<option value="api" selected>api<\/option>/);
+  assert.match(html, /a&lt;b/);
+  assert.doesNotMatch(repoOptions(["api"], ""), /selected/);
+});

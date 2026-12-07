@@ -68,6 +68,10 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+export function repoOptions(repos, selected = "") {
+  return ['<option value="">auto discover</option>', ...repos.map(r =>
+    `<option value="${esc(r)}"${r === selected ? " selected" : ""}>${esc(r)}</option>`)].join("");
+}
 const pending = new Set();  // task ids with an action in flight
 const button = (action, id) => `<button data-action="${action}" data-id="${id}"${pending.has(String(id)) ? " disabled" : ""}>${action}</button>`;
 let current = null;   // last /api/state
@@ -178,6 +182,8 @@ export async function init() {
     try {
       current = await (await fetch("/api/state")).json();
     } catch { return; /* daemon restarting */ }
+    const sel = document.querySelector("#add select[name=repo]"), repos = JSON.stringify(current.repos || []);
+    if (sel.dataset.repos !== repos) { sel.innerHTML = repoOptions(current.repos || [], sel.value); sel.dataset.repos = repos; }
     renderBoard(current); renderAgents(current); renderPrs(current);
     document.getElementById("limits").textContent = limitsText(current) +
       (current.usage ? ` · usage ${current.usage.session_pct}% / ${current.usage.weekly_pct}% week` : "");
@@ -187,8 +193,8 @@ export async function init() {
   };
   document.getElementById("add").addEventListener("submit", async e => {
     e.preventDefault();
-    const input = e.target.elements.input;
-    const res = await post("/api/tasks", { input: input.value });
+    const { input, repo, priority } = e.target.elements;
+    const res = await post("/api/tasks", { input: input.value, repo: repo.value, priority: priority.value });
     if (res.ok) input.value = "";
     else alert((await res.json()).error);
     await tick();
@@ -207,7 +213,7 @@ export async function init() {
     if (card) { openTask = card.dataset.open; await renderDetail(); }
   });
   document.body.addEventListener("change", async e => {
-    if (e.target.name === "priority") { await act(e.target.dataset.id, "priority", { priority: e.target.value }); await tick(); }
+    if (e.target.name === "priority" && e.target.dataset.id) { await act(e.target.dataset.id, "priority", { priority: e.target.value }); await tick(); }
   });
   document.body.addEventListener("keydown", async e => {
     const card = e.key === "Enter" && e.target.closest("[data-open]");
