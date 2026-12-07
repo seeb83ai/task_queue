@@ -48,3 +48,13 @@ def test_shipped_example_has_new_denies():
 def test_config_without_agents_section_loads(env):
     (env / "config.yaml").write_text("service: {}\n")
     assert "agents" not in config.load()
+
+
+def test_secret_values(monkeypatch):
+    from tq import config
+    for k, v in {"GH": "a" * 8, "FOO_TOKEN": "b" * 9, "SHORT_TOKEN": "c" * 7, "USER_X": "d" * 20}.items():
+        monkeypatch.setenv(k, v)
+    cfg = {"instances": {"g": {"token_env": "GH", "user_env": "USER_X"}}}
+    got = dict(config.secret_values(cfg))
+    assert got["GH"] == "a" * 8 and got["FOO_TOKEN"] == "b" * 9
+    assert "SHORT_TOKEN" not in got and "USER_X" not in got

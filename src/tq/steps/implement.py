@@ -124,7 +124,7 @@ def open_prs(db, cfg, task, prs):
         if pr["number"]:
             continue
         r = repos[pr["repo"]]
-        sha = git.push(r["path"], paths[pr["repo"]], name)
+        sha = git.push(r["path"], paths[pr["repo"]], name, secrets=config.secret_values(cfg))
         store.new_head(db, pr["id"], sha)
         vcs = platforms.get(cfg, r.get("instance"))
         title = task["title"] + (f" [{pr['key']}]" if len(prs) > 1 else "")

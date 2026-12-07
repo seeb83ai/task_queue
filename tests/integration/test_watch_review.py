@@ -24,7 +24,7 @@ def setup(env, cfg, repo):
     tid = store.add_task(db, title="Review me", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n")
     wt = git.worktree(repo, env / "wt" / BRANCH / "api", ref="origin/main", branch=BRANCH)
     sh("commit", "--allow-empty", "-qm", "work", cwd=wt)
-    git.push(repo, wt, BRANCH)
+    git.push(repo, wt, BRANCH, secrets=[])
     fake = Fake("fake", cfg["instances"]["fake"])
     fake.open_pr("acme/api", BRANCH, "main", "Review me", "", draft=False)
     fake.set_pr(1, ci="green")

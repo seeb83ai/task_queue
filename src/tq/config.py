@@ -22,6 +22,12 @@ def clean_env(cfg, keep=()):
             if k not in named and (k.startswith(tuple(keep)) or not SECRET.match(k))}
 
 
+def secret_values(cfg):
+    """(name, value) of secret env vars: the instances' token_env plus secret-looking names. Values under 8 chars are dropped."""
+    names = {i["token_env"] for i in cfg.get("instances", {}).values() if i.get("token_env")}
+    return [(k, v) for k, v in os.environ.items() if (k in names or SECRET.match(k)) and len(v) >= 8]
+
+
 def path():
     return Path(os.environ.get("TQ_CONFIG", "~/.config/tq/config.yaml")).expanduser()
 

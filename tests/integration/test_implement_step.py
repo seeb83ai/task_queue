@@ -397,3 +397,15 @@ def test_cancel_between_push_and_transition_closes_new_prs(env, setup, fake_clau
     assert fake.fetch(task["ext_ref"]).status != "in_review"
     assert any("stop" in c["argv"] for c in fake_claude.calls())
     assert store.list_table(db, "runs")[0]["result"] == "stopped"
+
+
+def test_secret_in_commit_blocks_push_and_pr(env, setup, fake_claude, repo):
+    db, cfg, tid, fake = setup
+    fake_claude.behave('cd api && echo "ghp_$(printf "a%.0s" $(seq 36))" > ok.txt && git add ok.txt && git commit -qm ok; tq done')
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "implementing" and task["attention"].startswith("push/PR failed: possible secret")
+    assert fake.prs() == []
+    assert sh("ls-remote", "origin", "tq/add-ok-file-add-ok-file", cwd=repo) == ""
