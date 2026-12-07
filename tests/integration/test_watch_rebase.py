@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from tq import git, store
+from tq import actions, git, store
 from tq.platforms.fake import Fake
 from tq.steps import watch
 
@@ -21,11 +21,11 @@ def setup(env, cfg, repo):
     (wt / "file.txt").write_text("branch\n")
     sh("add", ".", cwd=wt)
     sh("commit", "-qm", "branch change", cwd=wt)
-    git.push(repo, wt, BRANCH)
+    sha = git.push(repo, wt, BRANCH)
     fake = Fake("fake", cfg["instances"]["fake"])
     fake.open_pr("acme/api", BRANCH, "main", "Rebase me", "", draft=False)
-    db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, 1, 'fake://1', 'ready')",
-               (tid, BRANCH))
+    db.execute("""INSERT INTO prs (task_id, key, repo, branch, number, url, state, pushed_sha)
+                  VALUES (?, 'api', 'api', ?, 1, 'fake://1', 'ready', ?)""", (tid, BRANCH, sha))
     return db, cfg, fake, wt
 
 
@@ -35,6 +35,22 @@ def advance_main(repo, name, content):
     sh("add", ".", cwd=repo)
     sh("commit", "-qm", f"main changes {name}", cwd=repo)
     sh("push", "-q", "origin", "main", cwd=repo)
+
+
+def foreign_commit(repo, name):
+    """A reviewer pushes to the tq branch. BRANCH is checked out in wt, so commit on a detached HEAD."""
+    sh("fetch", "-q", "origin", cwd=repo)
+    sh("checkout", "-q", "--detach", f"origin/{BRANCH}", cwd=repo)
+    (repo / name).write_text("reviewer\n")
+    sh("add", ".", cwd=repo)
+    sh("commit", "-qm", f"reviewer {name}", cwd=repo)
+    sh("push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}", cwd=repo)
+    sh("checkout", "-q", "main", cwd=repo)
+
+
+def remote_log(repo):
+    sh("fetch", "-q", cwd=repo)
+    return sh("log", "--format=%s", f"origin/{BRANCH}", cwd=repo).splitlines()
 
 
 def test_behind_is_rebased_without_agent(setup, repo, fake_claude):
@@ -105,3 +121,67 @@ def test_stale_rebase_in_worktree_is_aborted_and_retried(setup, repo, fake_claud
     [run] = store.running_runs(db)
     assert run["role"] == "fix_rebase"
     assert store.get_task(db, 1)["attention"] is None
+
+
+def test_foreign_commit_blocks_rebase(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    foreign_commit(repo, "review.txt")
+    advance_main(repo, "other.txt", "x\n")
+    fake.set_pr(1, ci="green", behind=True)
+    watch.tick(db, cfg)
+    assert "reviewer review.txt" in remote_log(repo)
+    assert "fake://1" in store.get_task(db, 1)["attention"]
+    assert store.running_runs(db) == []
+
+
+def test_foreign_commit_blocks_conflict_agent(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    foreign_commit(repo, "review.txt")
+    advance_main(repo, "file.txt", "main\n")
+    fake.set_pr(1, ci="green", conflict=True)
+    watch.tick(db, cfg)
+    assert store.running_runs(db) == []
+    assert "fake://1" in store.get_task(db, 1)["attention"]
+
+
+def test_rebase_after_fix_push_still_works(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("cd api && echo fixed > fix.txt && git add fix.txt && git commit -qm fix && tq done")
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    watch.runs_tick(db, cfg)
+    assert remote_log(repo)[0] == "fix"
+    advance_main(repo, "other.txt", "x\n")
+    fake.set_pr(1, ci="green", behind=True)
+    watch.tick(db, cfg)
+    assert store.get_task(db, 1)["attention"] is None
+    assert remote_log(repo)[:3] == ["fix", "branch change", "main changes other.txt"]
+
+
+def test_retry_after_integrating_foreign_commit(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    foreign_commit(repo, "review.txt")
+    advance_main(repo, "other.txt", "x\n")
+    fake.set_pr(1, ci="green", behind=True)
+    watch.tick(db, cfg)
+    assert store.get_task(db, 1)["attention"]
+    sh("fetch", "-q", "origin", cwd=wt)
+    sh("reset", "-q", "--hard", f"origin/{BRANCH}", cwd=wt)
+    actions.retry(db, 1)
+    watch.tick(db, cfg)
+    assert store.get_task(db, 1)["attention"] is None
+    assert remote_log(repo)[:3] == ["reviewer review.txt", "branch change", "main changes other.txt"]
+
+
+def test_rejected_fix_push_counts_the_round(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    foreign_commit(repo, "review.txt")
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("cd api && echo fixed > fix.txt && git add fix.txt && git commit -qm fix && tq done")
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    watch.runs_tick(db, cfg)
+    assert "push failed" in store.get_task(db, 1)["attention"]
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1   # else every tick starts a new fix agent
+    assert "reviewer review.txt" in remote_log(repo)
