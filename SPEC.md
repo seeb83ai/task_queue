@@ -259,7 +259,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned: it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
 
 ## 8. Prompts
 
@@ -385,16 +385,48 @@ of the process that ran `claude --bg`. Consequences:
 - **Removing tokens from the environment has no effect**: agents see the background service's environment.
   `gh` also uses its own stored login (`~/.config/gh/hosts.yml`), so an agent allowed to run `gh` can act on
   GitHub.
-- **Decided model:** tq cannot build a sandbox: wrapping the launcher in bwrap or a container isolates nothing,
-  because the session runs in the background service. So (this limit applies to agent sessions; tq sandboxes the checks it runs itself):
+- **Decided model:** wrapping the launcher in bwrap or a container isolates nothing, because the session runs in
+  the background service. Claude Code's own sandbox does isolate: it wraps each Bash call inside the session
+  process. So (this applies to agent sessions; tq sandboxes the checks it runs itself):
   - The default allowlist is minimal (read-only git, `git add`/`commit`, `tq`). In `auto` mode, unlisted commands
     still go to the classifier, so this costs classifier calls, not function. tq runs the repo checks itself.
   - `config.load()` validates `agents.allowed_tools` and refuses entries that run repository code or change git
     config (`uv`, `npm`, `make`, `git rebase`, `git config`, `git -c`, `git -C *`, ...). `tq serve` and every CLI
     command stop with the list of bad entries.
-  - `agents.sandbox: true` (default `false`) turns the check off. The operator sets it only after isolating tq
-    and the background service (container or separate user without `~/.config/tq`, `~/.ssh`, `gh` login).
-    tq does not verify it.
+  - `agents.sandbox: true` or an enabled `agents.claude_settings.sandbox` (default off) turns the check off. For
+    `agents.sandbox`, the operator isolates tq and the background service first (container or separate user
+    without `~/.config/tq`, `~/.ssh`, `gh` login); tq does not verify it.
+
+#### Claude sandbox
+
+Measured 2026-12-07 with Claude Code 2.1.337, WSL2, bwrap 0.11.1, socat 1.8.1:
+- `--settings` (JSON string or file path) reaches `claude --bg` sessions.
+- Without `socat`, `sandbox.enabled: true` **fails open**: Bash runs unsandboxed. The warning shows only in `claude logs`.
+- `sandbox.failIfUnavailable: true` fails closed, but `claude --bg` still exits 0 and prints `backgrounded · <id>`.
+  `claude agents` lists the session with a `pid` and `status: idle`, so tq maps it to `waiting` → `needs_user`
+  with no visible reason. `claude logs` shows "Refusing to start without a working sandbox".
+- With socat, the sandbox is enforced in bg sessions. Default: writes only in the cwd and `/tmp`; reads
+  everywhere (`~/.config/gh/hosts.yml`, `~/.ssh`, `~/.config/tq/env`, `~/.claude/.credentials.json`); network
+  blocked (proxy answers 403).
+- `filesystem.denyRead` hides paths (a denied folder looks empty). `network.allowedDomains` opens only those hosts.
+- `filesystem.allowWrite` on a file that does not exist does not allow creating it. SQLite creates
+  `-wal`/`-shm` on demand, so tq allows the DB's folder.
+- Paths under `~/.claude` stay read-only even when listed in `allowWrite`.
+- `git commit` in a worktree needs `allowWrite` on the main repo's `.git` (gitdir is `<repo>/.git/worktrees/<name>`).
+- Seen once, not reproduced: bwrap setup failed ("Can't get type of source .../.mcp.json") for a missing file in
+  a user `additionalDirectories` entry. Every Bash call then fails and the agent stops → `needs_user`.
+
+Rules tq applies when `agents.claude_settings.sandbox.enabled` is true (`agents.settings`):
+- `agents.claude_settings` is passed as `--settings <json>` on every start and resume. Unset: argv unchanged.
+- Forces `failIfUnavailable: true` and `allowUnsandboxedCommands: false`.
+- Appends to `allowWrite`: the DB folder and `<repo>/.git` of each configured repo. Appends to `denyWrite`:
+  `<repo>/.git/hooks` and `<repo>/.git/config`. Appends to `denyRead`: `~/.ssh`, `~/.config/gh`,
+  `~/.claude/.credentials.json`, the tq `env` file. The config folder stays readable (agent `tq` commands need it).
+  Entries from the config come first. Only existing paths go into `allowWrite`/`denyWrite`.
+- `agents.start` raises `AgentError` on Linux when `bwrap` or `socat` is missing, so `fail_start` shows a reason.
+- Ceiling: the DB folder also holds other tasks' worktrees; agents can move refs in the repo `.git`; the
+  Read/Edit/WebFetch tools are not in bwrap.
+
 - **Permission rules match from the start of the command** (prefix with `*` glob). A bare `--git-dir*` matches
   nothing. Every deny rule needs the full `Bash(git ...)` form plus a `Bash(git -C * ...)` twin, and
   `Bash(git -C *)` on the allowlist allows every git subcommand.

@@ -130,3 +130,63 @@ def test_resume_with_a_failed_stop_raises_and_starts_nothing(tmp_path, monkeypat
 def test_resume_with_a_good_stop_starts_the_session(tmp_path, monkeypatch):
     _resume_run(monkeypatch, 0)
     assert agents.start({}, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12") == "cd34"
+
+
+def _argv(cfg, **kw):
+    return agents.command(cfg, name="N", prompt="P", model="m", effort="e", **kw)
+
+
+def test_no_settings_flag_without_claude_settings():
+    assert "--settings" not in _argv(CFG)
+    assert "--settings" not in _argv(CFG, settings={})
+
+
+def test_settings_json_goes_before_name_and_prompt_stays_last():
+    import json
+    cfg = {"agents": {"claude_settings": {"env": {"X": "1"}}}}
+    argv = _argv(cfg, settings=agents.settings(cfg, "db"))
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"env": {"X": "1"}}
+    assert argv[-3:] == ["-n", "N", "P"] and argv.index("--settings") < argv.index("-n")
+
+
+def _sandbox_cfg(tmp_path, monkeypatch):
+    from pathlib import Path
+    repo = tmp_path / "repo"
+    (repo / ".git" / "hooks").mkdir(parents=True)
+    (repo / ".git" / "config").write_text("")
+    monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "cfg" / "config.yaml"))
+    return {"agents": {"claude_settings": {"sandbox": {
+        "enabled": True, "failIfUnavailable": False, "allowUnsandboxedCommands": True,
+        "filesystem": {"allowWrite": ["/mine"], "denyRead": ["/secret"]}}}},
+        "repos": [{"name": "a", "path": str(repo)}, {"name": "b", "path": str(tmp_path / "missing")}]}, repo
+
+
+def test_sandbox_settings_force_and_add_paths(tmp_path, monkeypatch):
+    from pathlib import Path
+    cfg, repo = _sandbox_cfg(tmp_path, monkeypatch)
+    before = __import__("copy").deepcopy(cfg)
+    db = tmp_path / "data" / "tq.db"
+    s = agents.settings(cfg, db)
+    assert cfg == before
+    sb = s["sandbox"]
+    assert sb["failIfUnavailable"] is True and sb["allowUnsandboxedCommands"] is False
+    assert sb["filesystem"]["allowWrite"] == ["/mine", str(db.parent), str(repo / ".git")]
+    assert sb["filesystem"]["denyWrite"] == [str(repo / ".git/hooks"), str(repo / ".git/config")]
+    deny = sb["filesystem"]["denyRead"]
+    home = Path("~").expanduser()
+    assert deny[0] == "/secret"
+    assert {str(home / ".ssh"), str(home / ".config/gh"), str(home / ".claude/.credentials.json"),
+            str(tmp_path / "cfg" / "env")} <= set(deny)
+    assert str(tmp_path / "cfg") not in deny
+
+
+def test_start_without_socat_raises_before_running(tmp_path, monkeypatch):
+    cfg, _ = _sandbox_cfg(tmp_path, monkeypatch)
+    monkeypatch.setattr(agents.sys, "platform", "linux")
+    monkeypatch.setattr(agents.shutil, "which", lambda n: None if n == "socat" else "/bin/" + n)
+    def boom(*a, **k):
+        raise AssertionError("subprocess.run called")
+    monkeypatch.setattr(agents.subprocess, "run", boom)
+    with pytest.raises(agents.AgentError, match="socat"):
+        agents.start(cfg, cwd=tmp_path, run_id=1, db=tmp_path / "tq.db", config="c", name="n", model="m",
+                     effort="e", prompt="p", resume="abc")

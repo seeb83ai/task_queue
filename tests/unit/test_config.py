@@ -58,3 +58,10 @@ def test_config_without_agents_section_loads(env):
 
 def test_non_string_entry_loads(env):
     load_with(env, {"allowed_tools": [123]})
+
+
+def test_claude_sandbox_allows_unsafe_entries_only_when_enabled(env):
+    on = {"claude_settings": {"sandbox": {"enabled": True}}, "allowed_tools": ["Bash(uv *)"]}
+    assert load_with(env, on)
+    with pytest.raises(config.ConfigError):
+        load_with(env, {"claude_settings": {"sandbox": {"enabled": False}}, "allowed_tools": ["Bash(uv *)"]})

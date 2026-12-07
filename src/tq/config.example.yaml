@@ -38,6 +38,17 @@ agents:
   # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it. With false, tq refuses
   # allowlist entries that run repository code (uv, npm, make, git rebase, ...).
   sandbox: false
+  # Claude Code's own sandbox (Linux: apt install bubblewrap socat). Agent Bash commands then run in
+  # bubblewrap: writes only in the session folder, /tmp, tq's DB folder and the repos' .git; no network
+  # except allowedDomains; ~/.ssh, ~/.config/gh, ~/.config/tq/env and Claude's credentials are hidden.
+  # tq passes this block to `claude --settings` and adds those paths. While it is on, the allowlist
+  # check below is off. Without bwrap/socat, sessions do not start.
+  # claude_settings:
+  #   sandbox:
+  #     enabled: true
+  #     autoAllowBashIfSandboxed: true
+  #     network:
+  #       allowedDomains: [pypi.org, files.pythonhosted.org, registry.npmjs.org]
   # In auto mode, other commands still reach the classifier: agents can still run tests.
   allowed_tools:
     - "Bash(tq *)"
