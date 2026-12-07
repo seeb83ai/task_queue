@@ -103,7 +103,7 @@ def link(db, cfg, task, t):
 def run_here(db):
     """The run of this agent shell, else None. Every Claude Code shell has CLAUDE_CODE_SESSION_ID; its first
     8 characters are the short id tq stores in runs.session_id. The newest run wins, in case a fix run that
-    resumes the implement session shares its id."""
+    resumes an earlier session shares its id."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8]
     if not sid:
         return None
