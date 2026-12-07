@@ -282,7 +282,7 @@ Each loop runs one tick every few seconds (sync/watch: every `poll_interval_s`).
 
 **Recovery** at daemon start: for every `running` run, `agents.status(session_id)`. If it is `running` or `waiting`, adopt the run. If it is `exited` and `tq done` was never called, mark it `failed` and let the retry rules apply. If it is `unknown`, count a miss; after `MAX_MISSES` (5) consecutive misses (watch calls, not seconds) mark it `failed`. A `running` or `waiting` session resets the count. A task in `planning`/`implementing` without a running run returns to the claimable state of its step.
 
-**Rate limit**: the CLI's rate-limit signal is not known yet, so tq uses a rule. A session goes `waiting` (first time only) or `exited` without `tq done`, and a fresh `usage()` shows session or weekly usage at 100 % or more. Then the run gets `rate_limited` and `meta.rate_limited_until` is set to now + 15 min. A `waiting` attention of the task is cleared. A rate-limited run is not a failure: no `failed`, no state change, no `needs_user`. Until `rate_limited_until`, no session starts (start check after `paused`).
+**Rate limit**: a session goes `waiting` (first time only) or `exited` without `tq done`, and the last `type: "assistant"` line of its transcript is a rate-limit error ([Rate limit signal](#rate-limit-signal)). Then the run gets `rate_limited` and `meta.rate_limited_until` is set to the `resetsAt` of that line (now + 15 min when it has none). An existing later `rate_limited_until` is kept. A `waiting` attention of the task is cleared. A rate-limited run is not a failure: no `failed`, no state change, no `needs_user`. Without that line, a stopped session is waiting for the user, also at 100 % usage. Until `rate_limited_until`, no session starts (start check after `paused`).
 The `rate-limit` loop runs first in each daemon round, so resumes go before new claims. It takes the rate-limited runs of tasks that are not terminal, not paused and without attention, oldest first. It stops when a start is blocked; usage under `stop_new_sessions_at_pct` means the limit has reset. It resumes the session of the run with the message "You stopped at a rate limit. Continue where you stopped; run tq done when you are finished." The run row is reused (`running`, new session id), so a resume does not count against `max_runs_per_day` or `max_runs_per_task`. A failed resume leaves the run `rate_limited` and backs off. Cancel stops rate-limited runs; plan cleanup keeps their worktrees; a PR with a rate-limited fix run gets no second fix run.
 
 ## 10. HTTP API
@@ -355,6 +355,8 @@ Trust is inherited by plain subdirectories, **but not by a git worktree inside a
 | `status: idle` | the turn ended, and the session waits for input | `waiting` |
 | no `status` (after `claude stop` or exit) | no live process | `exited` |
 | id not listed | unknown or removed | `unknown` |
+
+Also seen: `state` (`working`/`done`/`blocked`) and `waitingFor` (e.g. `"permission prompt"`). No value of either shows a rate limit.
 
 A non-zero exit or an empty list `[]` means the background service does not answer. `list_sessions` raises `AgentError` and tq skips the watch for that tick.
 
@@ -458,5 +460,15 @@ usage stops new sessions. With API-key billing, set `limits.on_unknown_usage: al
 `cache_creation_input_tokens`. Context size = the sum of these three of the **last** assistant line that is not
 `isSidechain` and has a `usage`: the prompt size of the latest turn, also right after compaction. No transcript or no such line: unknown.
 
+### Rate limit signal
+`claude agents --json` has no rate-limit field. The signal is in the session transcript. When the limit hits, Claude Code appends a synthetic assistant line (seen in Claude Code 2.1.325–2.1.327):
+```json
+{"type": "assistant", "error": "rate_limit", "apiError": "usage_limit_reached", "isApiErrorMessage": true,
+ "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 7:10am (Europe/Berlin)"}]},
+ "apiErrorParams": {"rate_limit_info": {"status": "rejected", "resetsAt": 1794723000, "rateLimitType": "five_hour"}},
+ "quotaLimits": {"status": "rejected", "resetsAt": 1794723000, "rateLimitType": "five_hour"}}
+```
+Transcript: `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<first 8 chars of sessionId>-*.jsonl`. `agents.rate_limit_reset` reads its last 256 KiB. The run is rate limited when the last assistant line has `apiError == "usage_limit_reached"` or `error == "rate_limit"`. The reset is `apiErrorParams.rate_limit_info.resetsAt`, else `quotaLimits.resetsAt` (epoch seconds), else now + 15 min.
+
 ### Not known yet
-- How a rate-limited background session looks in `claude agents --json`.
+- Whether a rate-limited background session shows `idle` or exits (tq handles both).

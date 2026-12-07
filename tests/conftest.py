@@ -28,10 +28,12 @@ def env(tmp_path, monkeypatch):
     """Isolated config + DB for one test."""
     monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "config.yaml"))
     monkeypatch.setenv("TQ_DB", str(tmp_path / "tq.db"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     return tmp_path
 
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -91,6 +93,17 @@ def fake_claude(env, monkeypatch):
             home.mkdir(parents=True, exist_ok=True)
             data = self.sessions() | {sid: {"kind": "background", "pid": 1, "status": "idle"} | fields}
             (home / "sessions.json").write_text(json.dumps(data))
+
+        def rate_limit(self, sid, resets_at=None):
+            """The session transcript ends in Claude Code's rate-limit error line."""
+            d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "-tmp-x"
+            d.mkdir(parents=True, exist_ok=True)
+            info = {"status": "rejected", "rateLimitType": "five_hour"} | ({"resetsAt": resets_at} if resets_at else {})
+            err = {"type": "assistant", "error": "rate_limit", "apiError": "usage_limit_reached", "isApiErrorMessage": True,
+                   "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "You've hit your 5-hour limit"}]},
+                   "apiErrorParams": {"rate_limit_info": info}, "quotaLimits": info}
+            ok = {"type": "assistant", "message": {"model": "x", "content": [{"type": "text", "text": "working"}]}}
+            (d / f"{sid}-0000-4000-8000-000000000000.jsonl").write_text(json.dumps(ok) + "\n" + json.dumps(err) + "\n")
 
         def list_empty(self, times=1):
             """`claude agents` prints [] the next `times` calls."""

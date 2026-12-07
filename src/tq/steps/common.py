@@ -37,17 +37,16 @@ def notes(db, task_id):
 
 
 def rate_limited(db, run):
-    """True (and the run is `rate_limited`, new starts pause 15 min) when usage is at 100 %."""
-    # ponytail: heuristic, the CLI's rate-limit signal is unknown (SPEC "Not known yet"): a session that stops
-    # without `tq done` at 100 % usage. Use the real signal from `claude agents --json` once one is seen.
-    u = usage.usage(max_age=0)
-    if not u or max(u.session_pct, u.weekly_pct) < 100:
+    """True (and the run is `rate_limited`, new starts pause until the reset) when the transcript ends in a rate limit."""
+    until = agents.rate_limit_reset(run["session_id"])
+    if until is None:
         return False
     store.update_run(db, run["id"], result="rate_limited")
-    store.set_meta(db, "rate_limited_until", (datetime.now(UTC) + timedelta(minutes=15)).isoformat(timespec="seconds"))
+    until = max(until, store.get_meta(db, "rate_limited_until") or "")
+    store.set_meta(db, "rate_limited_until", until)
     if (store.get_task(db, run["task_id"])["attention"] or "").startswith(WAITING):
         store.update_task(db, run["task_id"], attention=None)
-    log.warning("run %s: rate limited", run["id"])
+    log.warning("run %s: rate limited until %s", run["id"], until)
     return True
 
 

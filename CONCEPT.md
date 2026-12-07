@@ -199,7 +199,7 @@ Stack: Python 3.12+, `sqlite3`, `asyncio`, `httpx`, `pyyaml`, a small HTTP serve
 ## 11. Open questions
 
 Settled in the live test: usage comes from `claude -p /usage`; `claude agents --json` shows waiting sessions
-(`status: idle`/`waiting`). Still open: how a rate-limited session looks, and the context size of a session for the
+(`status: idle`/`waiting`). The rate-limit signal is the session transcript (`apiError: usage_limit_reached` + `resetsAt`). Still open: the context size of a session for the
 decision between resume and a fresh session. Details: SPEC.md, Claude Code CLI facts.
 
 ## 12. Not included for now (YAGNI)
