@@ -111,7 +111,7 @@ def main(argv=None):
 
     try:
         return command(db, cfg, args, agent=bool(run))
-    except actions.Invalid as e:
+    except (actions.Invalid, platforms.PlatformError) as e:
         print(e, file=sys.stderr)
         return EXIT_INVALID
     except actions.NotFound as e:

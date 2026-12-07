@@ -20,10 +20,15 @@ class NotFound(LookupError):
     pass
 
 
+PRIORITIES = ("P0", "P1", "P2", "P3")
+
+
 def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
     text = text.strip()
     if not text:
         raise Invalid("input is empty")
+    if priority not in PRIORITIES:
+        raise Invalid("priority must be P0..P3")
     if source is None:
         run = run_here(db)
         source = f"agent:{run['id']}" if run else "user"
@@ -346,10 +351,10 @@ def act(db, cfg, task_id, action, **params):
         elif action == "retry":
             retry(db, task_id)
         elif action == "priority":
-            if params.get("priority") not in ("P0", "P1", "P2", "P3"):
+            if params.get("priority") not in PRIORITIES:
                 raise Invalid("priority must be P0..P3")
             store.update_task(db, task_id, priority=params["priority"])
-    except (store.InvalidTransition, plan.PlanError, platforms.PlatformError) as e:
+    except (store.InvalidTransition, plan.PlanError) as e:
         raise Invalid(str(e)) from e
 
 
