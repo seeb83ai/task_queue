@@ -242,9 +242,8 @@ def rebase(path: Path, onto: str) -> bool        # False = conflict, left in pro
 def remove(path: Path, delete_branch=False) -> None
 
 # agents.py
-def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str) -> str
+def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str, resume: str | None = None) -> str   # returns the NEW short id; resume stops the old session first
 def status(session_id: str) -> Literal["running","waiting","exited","unknown"]   # waiting = turn ended, session idle
-def resume(session_id: str, message: str) -> None
 def stop(session_id: str) -> None
 def list_sessions() -> dict[str, str]           # session_id -> status, from `claude agents --json`
 
@@ -329,7 +328,7 @@ backgrounded · 270c0c03 · tq-probe
   claude agents             list sessions
   ...
 ```
-The short id is on the line `backgrounded · <id> · <name>`. `--resume`, `attach`, `logs`, `stop` and `rm` take that id.
+The short id is on the line `backgrounded · <id> · <name>`. `attach`, `logs`, `stop` and `rm` take that id. `--resume` takes the full UUID, not the short id (see [Resume and liveness](#resume-and-liveness)).
 
 ### Workspace trust
 `claude --bg` refuses an untrusted directory:
@@ -348,7 +347,7 @@ Trust is inherited by plain subdirectories, **but not by a git worktree inside a
 | no `status` (after `claude stop` or exit) | no live process | `exited` |
 | id not listed | unknown or removed | `unknown` |
 
-**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`, then `claude rm <id>` unless `agents.remove_finished` is `false`. `rm` only drops the session from `claude agents`; the conversation stays available for `claude --resume`.
+**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`, then `claude rm <id>` unless `agents.remove_finished` is `false`. `rm` only drops the session from `claude agents`; the conversation stays available for `claude --resume`. A resume creates a new session id.
 
 ### Logs
 `claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
@@ -382,6 +381,10 @@ of the process that ran `claude --bg`. Consequences:
 ### Resume and liveness
 - `claude --resume <short id>` does not resume: it opens the session picker ("No sessions match").
   It needs the full UUID, the `sessionId` field of `claude agents --json --all`.
+- `--resume` starts a NEW session (probe 2026-12-07, Claude Code v2.1.337). It has a new short id and a new `sessionId` UUID, and keeps the full earlier conversation.
+  The CLI prints `note: session <old> is already running in the background, so this started a copy as <new>. ...` before `backgrounded · <new> · <name>`.
+- The old session stays in `claude agents --json --all` with its `sessionId` and without `pid` once stopped. Without a stop it stays alive and idle.
+- **Rule:** `agents.start(resume=X)` runs `claude stop X` first. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned id as the run's `session_id`.
 - A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
 
 ### Subscription usage

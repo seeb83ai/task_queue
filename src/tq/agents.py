@@ -57,10 +57,13 @@ def map_status(entry):
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
+    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id.
     claude --bg runs the session in Claude's background service, which does not inherit our
     environment, so the run id also goes into .tq-run in the session folder."""
     # ponytail: one run file per session folder; two parallel PR fixes of one multi-repo task share it
     (Path(cwd) / ".tq-run").write_text(str(run_id))
+    if kw.get("resume"):
+        stop(kw["resume"])
     if len(kw["prompt"].encode()) > MAX_ARG:   # per run: two parallel PR fixes can share one folder
         f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
         f.write_text(kw["prompt"])

@@ -112,10 +112,11 @@ def finish(db, cfg, run):
         return
     store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
     model, effort = config.model(cfg, "implement")
-    agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, prs)[0]), run_id=run["id"], db=db_file(db),
+    sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, prs)[0]), run_id=run["id"], db=db_file(db),
                  config=config.path(), name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model,
                  effort=effort, resume=run["session_id"],
                  prompt=f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+    store.update_run(db, run["id"], session_id=sid)
 
 
 blocked = store.is_blocked
