@@ -25,13 +25,13 @@ def gh(monkeypatch):
 
 def issue(n, **kw):
     return {"id": 1000 + n, "number": n, "title": f"Issue {n}", "body": "Body", "state": "open",
-            "labels": [], "assignee": None, "user": {"login": "cy"}, "html_url": f"https://github.com/acme/api/issues/{n}", **kw}
+            "labels": [], "assignee": None, "assignees": [], "user": {"login": "cy"}, "html_url": f"https://github.com/acme/api/issues/{n}", **kw}
 
 
 def test_fetch_issue(gh):
     g, m = gh
     route = m.get("/repos/acme/api/issues/42").respond(json=issue(42, labels=[{"name": "priority:high"}],
-                                                                  assignee={"login": "sam"}))
+                                                                  assignee={"login": "sam"}, assignees=[{"login": "sam"}]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[issue(43)])
     m.get("/repos/acme/api/issues/42/parent").respond(404)
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(
@@ -246,9 +246,28 @@ def test_native_merge_falls_back_to_direct_merge(gh, error):
 def test_me_equals_fetch_assignee_for_same_user(gh):
     g, m = gh
     m.get("/user").respond(json={"login": "Sam-Dev"})
-    m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignee={"login": "Sam-Dev"}))
+    m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignee={"login": "Sam-Dev"}, assignees=[{"login": "Sam-Dev"}]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
     m.get("/repos/acme/api/issues/42/parent").respond(404)
     m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(json=[])
     m.get("/repos/acme/api/issues/42/comments").respond(json=[])
     assert g.me() == g.fetch("acme/api#42").assignee == "Sam-Dev"
+
+
+def _fetch_multi(gh, logins):
+    g, m = gh
+    m.get("/user").respond(json={"login": "me-user"})
+    m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignees=[{"login": x} for x in logins]))
+    m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
+    m.get("/repos/acme/api/issues/42/parent").respond(404)
+    m.get("/repos/acme/api/issues/42/dependencies/blocked_by").respond(json=[])
+    m.get("/repos/acme/api/issues/42/comments").respond(json=[])
+    return g.fetch("acme/api#42").assignee
+
+
+def test_fetch_multi_assignee_with_me(gh):
+    assert _fetch_multi(gh, ["sam", "me-user"]) == "me-user"
+
+
+def test_fetch_multi_assignee_foreign(gh):
+    assert _fetch_multi(gh, ["sam", "bo"]) == "sam"
