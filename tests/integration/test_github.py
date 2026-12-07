@@ -109,11 +109,12 @@ def test_find_pr(gh):
 
 
 def pr_routes(m, *, merged=False, draft=True, mergeable_state="clean", runs=(), status="pending", status_count=0,
-              reviews=(), threads=(), issue_comments=(), review_comments=()):
+              reviews=(), threads=(), issue_comments=(), review_comments=(), workflow_runs=()):
     m.get("/repos/acme/api/pulls/9").respond(json={"state": "closed" if merged else "open", "merged": merged,
         "draft": draft, "mergeable_state": mergeable_state, "head": {"sha": "abc"}, "node_id": "PR_9"})
     m.get("/repos/acme/api/commits/abc/check-runs").respond(json={"check_runs": list(runs)})
     m.get("/repos/acme/api/commits/abc/status").respond(json={"state": status, "total_count": status_count})
+    m.get("/repos/acme/api/actions/runs", params={"head_sha": "abc"}).respond(json={"workflow_runs": list(workflow_runs)})
     m.get("/repos/acme/api/pulls/9/reviews").respond(json=list(reviews))
     m.post("/graphql").respond(json={"data": {"repository": {"pullRequest": {"reviewThreads": {
         "nodes": [{"isResolved": r} for r in threads]}}}}})
@@ -125,18 +126,42 @@ def run_(status="completed", conclusion="success", id=1, name="test"):
     return {"id": id, "name": name, "status": status, "conclusion": conclusion}
 
 
-@pytest.mark.parametrize("runs,status,count,ci", [
-    ((), "pending", 0, "none"),
-    ((run_(),), "pending", 0, "green"),
-    ((run_(), run_(status="in_progress", conclusion=None)), "pending", 0, "pending"),
-    ((run_(), run_(conclusion="failure")), "pending", 0, "red"),
-    ((run_(),), "failure", 1, "red"),
-    ((run_(),), "pending", 1, "pending"),
+STARTUP_FAILURE = {"id": 5, "conclusion": "startup_failure"}
+
+
+@pytest.mark.parametrize("runs,status,count,ci,wf", [
+    ((), "pending", 0, "none", ()),
+    ((run_(),), "pending", 0, "green", ()),
+    ((run_(), run_(status="in_progress", conclusion=None)), "pending", 0, "pending", ()),
+    ((run_(), run_(conclusion="failure")), "pending", 0, "red", ()),
+    ((run_(),), "failure", 1, "red", ()),
+    ((run_(),), "pending", 1, "pending", ()),
+    ((), "pending", 0, "infra", (STARTUP_FAILURE,)),                       # outage: no check runs at all
+    ((run_(),), "pending", 0, "infra", (STARTUP_FAILURE,)),                # partial outage is not green
+    ((run_(conclusion="startup_failure"),), "pending", 0, "infra", ()),
+    ((run_(conclusion="failure"),), "pending", 0, "red", (STARTUP_FAILURE,)),
 ])
-def test_status_ci(gh, runs, status, count, ci):
+def test_status_ci(gh, runs, status, count, ci, wf):
     g, m = gh
-    pr_routes(m, runs=runs, status=status, status_count=count)
+    pr_routes(m, runs=runs, status=status, status_count=count, workflow_runs=wf)
     assert g.status("acme/api", 9, None).ci == ci
+
+
+def test_status_without_actions_access_is_not_infra(gh):
+    g, m = gh
+    pr_routes(m, runs=(run_(),))
+    m.get("/repos/acme/api/actions/runs", params={"head_sha": "abc"}).respond(403, json={"message": "no access"})
+    assert g.status("acme/api", 9, None).ci == "green"
+
+
+def test_rerun_ci(gh):
+    g, m = gh
+    m.get("/repos/acme/api/actions/runs", params={"head_sha": "abc"}).respond(json={"workflow_runs": [
+        {"id": 5, "conclusion": "startup_failure"}, {"id": 6, "conclusion": "success"}]})
+    rr = m.post("/repos/acme/api/actions/runs/5/rerun").respond(201)
+    assert g.rerun_ci("acme/api", "abc") == 1
+    assert rr.call_count == 1
+    assert not [c for c in m.calls if c.request.url.path.endswith("/6/rerun")]
 
 
 @pytest.mark.parametrize("assoc", [{"author_association": "NONE"}, {"author_association": "CONTRIBUTOR"}, {}])

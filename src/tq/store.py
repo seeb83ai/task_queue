@@ -112,6 +112,7 @@ MIGRATIONS = [
     "ALTER TABLE prs ADD COLUMN pushed_sha TEXT;",
     "ALTER TABLE notes ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tasks ADD COLUMN refreshed_state TEXT;",
+    "ALTER TABLE prs ADD COLUMN ci_rerun_at TEXT;",
 ]
 
 
@@ -126,7 +127,7 @@ def now():
 def new_head(db, pr_id, sha):
     """A new commit is the PR head: its CI and mergeability are unknown.
     It also needs a new merge request: the platform may cancel auto-merge on a push."""
-    db.execute("""UPDATE prs SET head_sha=?, head_sha_at=?, ci=NULL, merge_requested_at=NULL,
+    db.execute("""UPDATE prs SET head_sha=?, head_sha_at=?, ci=NULL, ci_rerun_at=NULL, merge_requested_at=NULL,
                   state=CASE WHEN state='mergeable' THEN 'ready' ELSE state END WHERE id=?""", (sha, now(), pr_id))
 
 
