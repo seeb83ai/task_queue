@@ -76,6 +76,16 @@ def test_me_and_assignee_in_different_formats_do_not_cancel(setup):
     assert store.get_task(db, tid)["state"] == "implementing"
 
 
+def test_configured_owner_is_not_a_reassign(setup, monkeypatch):
+    db, cfg, tracker, tickets = setup
+    monkeypatch.setattr(Files, "owner", lambda self: "bot-acct", raising=False)
+    tid, ref = imported(db, tracker, "Mine", state="implementing")
+    edit(tickets / "mine.md", "status: new", "status: new\nassignee: Bot-Acct")
+    for _ in range(3):
+        sync.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "implementing"
+
+
 def test_reassign_counter_resets(setup):
     db, cfg, tracker, tickets = setup
     tid, ref = imported(db, tracker, "Mine", state="in_review")

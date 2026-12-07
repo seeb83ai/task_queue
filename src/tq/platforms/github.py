@@ -66,8 +66,9 @@ class GitHub:
         labels = [lbl["name"] for lbl in i.get("labels", [])]
         prio = next((p for lbl, p in self.tracker.get("priority_labels", {}).items() if lbl in labels), None)
         logins = [a["login"] for a in i.get("assignees") or []]
-        # me() only for 2+ assignees: no extra /user call in the common case
-        assignee = self.me() if len(logins) > 1 and self.me() in logins else (logins[0] if logins else None)
+        # owner() only for 2+ assignees: no extra /user call in the common case
+        o = self.owner() if len(logins) > 1 else None
+        assignee = next((x for x in logins if o and x.lower() == o.lower()), logins[0] if logins else None)
         parent = self._optional(f"/repos/{project}/issues/{n}/parent")
         owner, name = project.split("/", 1)
         gi = self._gql("""query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
@@ -110,11 +111,16 @@ class GitHub:
         self._me = self._me or self._get("/user")["login"]
         return self._me
 
+    def owner(self):
+        """Login tq assigns at claim: tracker.assignee, or the token user for "me" / unset."""
+        a = self.tracker.get("assignee")
+        return a if a and a != "me" else self.me()
+
     def emit(self, ref, event):
         project, n = split_ref(ref)
         action = platforms.events(self.tracker).get(event) or {}
         if event == "in_progress" and self.tracker.get("assignee"):
-            who = self.me() if self.tracker["assignee"] == "me" else self.tracker["assignee"]
+            who = self.owner()
             self._send("POST", f"/repos/{project}/issues/{n}/assignees", {"assignees": [who]})
         if action.get("remove_label"):
             r = self.http.delete(f"/repos/{project}/issues/{n}/labels/{action['remove_label']}")
