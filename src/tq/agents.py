@@ -30,6 +30,8 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
 
 
 def environment(cfg, *, run_id, db, config):
+    # Cleans only the launcher process: `claude --bg` sessions get the background service's environment
+    # (SPEC.md, "Environment of background sessions").
     named = {v for inst in cfg.get("instances", {}).values() for k, v in inst.items() if k.endswith("_env")}
     env = {k: v for k, v in os.environ.items()
            if k not in named and (k.startswith(KEEP) or not SECRET.match(k))}

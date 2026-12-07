@@ -52,12 +52,27 @@ Planning sessions that wait for your answers show up in `claude agents`. Plans n
 
 Read these before you let tq work on a repository you care about.
 
-- **Agents run with your credentials.** `claude --bg` starts sessions in Claude Code's background service, which has
-  its own environment, not the cleaned one tq prepares. Tools with stored logins, such as `gh`, work for agents too.
-  Agents are told never to push, and `git push` is on the default denylist, but this is not a sandbox. Keep tools
-  with credentials off `agents.allowed_tools` and use a test repository first.
-- **Permissions:** agents use Claude Code's `auto` permission mode plus the allow- and denylists from the config.
-- **The dashboard has no login.** It binds to `127.0.0.1`; do not expose it on a network.
+Agents run as you, with your credentials.
+
+Enforced by tq:
+- Without `agents.sandbox: true`, tq refuses a config whose allowlist has entries that run repository code or
+  change git config. The error names each entry.
+- The default allowlist has only read-only git, `git add`/`commit` and `tq`.
+- The service pushes. `git push` and the git-config bypasses (`git -c`, `--git-dir`, `git config`,
+  `git rebase --exec`) are on the denylist.
+
+Not enforced:
+- The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.
+- In `auto` mode, the classifier can approve any unlisted command, including test runners that run repo code.
+- `claude --bg` sessions run with the background service's environment and your `gh` login, not the cleaned one.
+- Agents can read `~/.config/tq/env` and `~/.ssh` through Bash. The `Read(...)` denies cover only the Read tool.
+- tq does not verify `agents.sandbox: true`.
+- tq's own `run_checks` runs the configured checks in the agent's worktree with the service environment.
+
+Recommendation: for repositories you care about, run tq as a separate user or in a container without your keys,
+then set `agents.sandbox: true`.
+
+**The dashboard has no login.** It binds to `127.0.0.1`; do not expose it on a network.
 
 ## Autostart (optional)
 

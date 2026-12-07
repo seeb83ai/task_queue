@@ -226,3 +226,10 @@ def test_agent_commands_still_work(env, cfg, capsys, monkeypatch):
     store.update_task(db, 1, state="planning")
     assert cli.main(["plan", "submit", str(good)]) == 0
     assert GATE not in capsys.readouterr().err
+
+
+def test_unsafe_allowlist_refused(env, capsys):
+    (env / "config.yaml").write_text('agents: {allowed_tools: ["Bash(uv *)"]}\n')
+    assert cli.main(["list"]) == cli.EXIT_INVALID
+    err = capsys.readouterr().err
+    assert '"Bash(uv *)"' in err and "agents.sandbox" in err
