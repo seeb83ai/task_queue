@@ -142,11 +142,16 @@ def connect(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-    row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    version = int(row[0]) if row else 0
-    for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
-        db.executescript(f"BEGIN; {sql}; INSERT OR REPLACE INTO meta VALUES ('schema_version', '{i}'); COMMIT;")
+    with tx(db):  # ponytail: one write lock per connect, so concurrent processes migrate once
+        db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        version = int(row[0]) if row else 0
+        for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+            # ponytail: executescript() would COMMIT the open tx; split is safe while no ';' sits in a literal
+            for stmt in sql.split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(i),))
     return db
 
 
