@@ -68,7 +68,8 @@
   .column[data-column=mergeable]    { --status: #29a383; }
   .column[data-column=done]         { --status: var(--green); } .column[data-column=done] h2::before { background: var(--status); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 11px 10px; cursor: pointer;
-          box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s; }
+          box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s;
+          overflow-wrap: anywhere; }   /* long identifiers (test names, paths) wrap inside the card */
   .card:hover { border-color: var(--line-strong); box-shadow: 0 2px 8px rgba(16,17,20,.08); }
   .card .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
   .key { font: 500 11.5px var(--mono); color: var(--faint); }
