@@ -57,16 +57,13 @@ def start(db, cfg, task, run_id):
                       worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
 
 
-HIDE = ("~/.ssh", "~/.gnupg", "~/.netrc", "~/.git-credentials", "~/.config/git/credentials", "~/.config/gh",
-        "~/.config/glab-cli", "~/.claude", "~/.claude.json", "~/.docker", "~/.aws", "~/.kube", "~/.config/gcloud",
-        "~/.pypirc")
 BWRAP = ["bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"]
 
 
 def sandbox(cfg, binds):
     """bwrap argv prefix that hides credentials from a check; binds = paths the check must still read and write."""
     db = config.db_path(cfg)
-    hidden = [*HIDE, config.path().parent, db, f"{db}-wal", f"{db}-shm", "/tmp", os.environ.get("XDG_RUNTIME_DIR"),
+    hidden = [*config.CREDENTIAL_PATHS, config.path().parent, db, f"{db}-wal", f"{db}-shm", "/tmp", os.environ.get("XDG_RUNTIME_DIR"),
               *cfg.get("workflow", {}).get("check_hide", [])]
     argv = BWRAP + ["--die-with-parent"]
     for h in filter(None, hidden):

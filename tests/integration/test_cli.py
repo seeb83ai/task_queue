@@ -359,11 +359,12 @@ def test_agent_commands_still_work(env, cfg, capsys, monkeypatch):
     assert GATE not in capsys.readouterr().err
 
 
-def test_unsafe_allowlist_refused(env, capsys):
-    (env / "config.yaml").write_text('agents: {allowed_tools: ["Bash(uv *)"]}\n')
-    assert cli.main(["list"]) == cli.EXIT_INVALID
-    err = capsys.readouterr().err
-    assert '"Bash(uv *)"' in err and "agents.sandbox" in err
+def test_serve_refuses_without_sandbox(env, capsys, monkeypatch):
+    from tq import daemon
+    monkeypatch.setattr(daemon, "run", lambda *a: pytest.fail("daemon must not start"))
+    (env / "config.yaml").write_text("agents: {sandbox: false}\n")
+    assert cli.main(["serve"]) == cli.EXIT_INVALID
+    assert "agents need a sandbox" in capsys.readouterr().err
 
 
 TQ = Path(sys.executable).parent / "tq"
@@ -383,7 +384,7 @@ def _ready(p):
 def _minimal_config(env):
     # no instances (sync must not reach GitHub); port 0 so only the lock can stop daemon 2
     (env / "config.yaml").write_text(yaml.safe_dump(
-        {"service": {"worktrees": str(env / "wt"), "dashboard": {"port": 0}}}))
+        {"service": {"worktrees": str(env / "wt"), "dashboard": {"port": 0}}, "agents": {"sandbox": True}}))
 
 
 def test_second_serve_exits_while_first_runs(env, fake_claude):
@@ -417,7 +418,7 @@ def test_serve_starts_after_killed_daemon(env, fake_claude):
 def test_serve_refuses_non_loopback_host(env, capsys, monkeypatch):
     from tq import daemon
     monkeypatch.setattr(daemon, "run", lambda *a: pytest.fail("daemon must not start"))
-    (env / "config.yaml").write_text("service: {dashboard: {host: 0.0.0.0, port: 0}}\n")
+    (env / "config.yaml").write_text("service: {dashboard: {host: 0.0.0.0, port: 0}}\nagents: {sandbox: true}\n")
     assert cli.main(["serve"]) == cli.EXIT_INVALID
     assert "SSH tunnel" in capsys.readouterr().err
 

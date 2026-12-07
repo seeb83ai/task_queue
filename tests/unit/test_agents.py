@@ -5,6 +5,7 @@ import pytest
 
 from tq import agents
 
+ISO = {"agents": {"sandbox": True}}   # operator-isolated: start() needs some sandbox
 CFG = {
     "agents": {"permission_mode": "acceptEdits", "allowed_tools": ["Bash(tq *)", "Bash(git add*)"],
                "disallowed_tools": ["Bash(git push*)"]},
@@ -22,6 +23,8 @@ def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
     assert argv[argv.index("--allowed-tools") + 1] == "Bash(tq *),Bash(git add*)"
     assert argv[argv.index("--disallowed-tools") + 1] == "Bash(git push*)"
     assert argv.count("--add-dir") == 2
+    assert "--restricted" in argv and "--strict-mcp-config" in argv
+    assert argv[argv.index("--tools") + 1] == agents.TOOLS
     assert argv[-3:] == ["-n", "tq#1 plan · x", "do it"]
 
 
@@ -75,11 +78,11 @@ def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
         return type("P", (), {"stdout": "backgrounded · ab12 · n", "stderr": ""})
     monkeypatch.setattr(agents.subprocess, "run", fake_run)
     big = "x" * 200_000
-    agents.start({}, cwd=tmp_path, run_id=7, db="d", config="c", name="n", model="m", effort="e", prompt=big)
+    agents.start(ISO, cwd=tmp_path, run_id=7, db="d", config="c", name="n", model="m", effort="e", prompt=big)
     assert all(len(a.encode()) <= agents.MAX_ARG for a in seen[0])
     assert (tmp_path / ".tq-prompt-7.md").read_text() == big
     assert str(tmp_path / ".tq-prompt-7.md") in seen[0][-1]
-    agents.start({}, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
+    agents.start(ISO, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
     assert seen[1][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()
 
 
@@ -125,14 +128,14 @@ def _resume_run(monkeypatch, stop_rc):
 def test_resume_with_a_failed_stop_raises_and_starts_nothing(tmp_path, monkeypatch):
     seen = _resume_run(monkeypatch, 1)
     with pytest.raises(agents.AgentError) as e:
-        agents.start({}, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12")
+        agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12")
     assert "exit 1" in str(e.value) and "boom" in str(e.value)
     assert not any("--bg" in a for a in seen)
 
 
 def test_resume_with_a_good_stop_starts_the_session(tmp_path, monkeypatch):
     _resume_run(monkeypatch, 0)
-    assert agents.start({}, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12") == "cd34"
+    assert agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12") == "cd34"
 
 
 def _argv(cfg, **kw):
@@ -198,6 +201,16 @@ def test_sandbox_settings_force_and_add_paths(tmp_path, monkeypatch):
     assert {str(home / ".ssh"), str(home / ".config/gh"), str(home / ".claude/.credentials.json"),
             str(tmp_path / "cfg" / "env")} <= set(deny)
     assert str(tmp_path / "cfg") not in deny
+    assert {str(home / ".git-credentials"), str(home / ".claude.json")} <= set(deny)
+    assert str(home / ".claude") not in deny
+
+
+def test_start_without_any_sandbox_raises_before_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: pytest.fail("subprocess.run called"))
+    with pytest.raises(agents.AgentError, match="agents need a sandbox"):
+        agents.start({"agents": {"claude_settings": {"sandbox": {"enabled": False}}}}, cwd=tmp_path, run_id=1,
+                     db=tmp_path / "tq.db", config="c", name="n", model="m", effort="e", prompt="p")
+    assert agents.isolation_error({"agents": {"sandbox": True}}) is None
 
 
 def test_start_without_socat_raises_before_running(tmp_path, monkeypatch):

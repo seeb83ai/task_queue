@@ -44,40 +44,39 @@ class ConfigError(ValueError):
     pass
 
 
-# ponytail: prefix list, not a shell parser. It catches the obvious entries in an old or hand-written
-# allowlist; the real boundary is agents.claude_settings.sandbox (Claude's bwrap) or agents.sandbox (an isolated tq and Claude background service).
-RUNS_CODE = {"uv", "npm", "npx", "pnpm", "yarn", "make", "pytest", "python", "node", "bash", "sh"}
-RUNS_CODE_PREFIX = ("git rebase", "git config", "git -c", "git --git-dir", "git --exec-path")
-SAFE_PREFIX = ("git rebase --continue", "git rebase --abort")
+# Files that hold logins. Hidden from repo checks (bwrap) and from agents' Bash (sandbox denyRead).
+CREDENTIAL_PATHS = ("~/.ssh", "~/.gnupg", "~/.netrc", "~/.git-credentials", "~/.config/git/credentials", "~/.config/gh",
+                    "~/.config/glab-cli", "~/.claude", "~/.claude.json", "~/.docker", "~/.aws", "~/.kube",
+                    "~/.config/gcloud", "~/.pypirc")
 
 
-def unsafe(entry):
-    """True when an allowed_tools entry lets an agent run repository code or change git config."""
-    if entry in ("Bash", "Bash(*)"):
-        return True
-    m = re.fullmatch(r"Bash\((.*)\)", entry)
-    if not m:
-        return False
-    cmd = m[1]
-    cmd = re.sub(r"^git -C \S+ ", "git ", cmd)   # check `git -C <dir> x` like `git x`
-    if cmd.rstrip("* ") in ("", "git", "git -C"):
-        return True
-    if cmd.startswith(SAFE_PREFIX):
-        return False
-    word = re.sub(r"[\d.*]+$", "", cmd.split()[0])  # python3, pytest*
-    return word in RUNS_CODE or cmd.startswith(RUNS_CODE_PREFIX)
+def token_hosts(cfg):
+    """Hosts where an instance token works: the API host, and for api.<x> also <x> (git over https)."""
+    hosts = set()
+    for inst in (cfg.get("instances") or {}).values():
+        if inst.get("type") == "files":
+            continue
+        url = inst.get("url") or ("https://api.github.com" if inst.get("type") == "github" else None)
+        if not url:
+            continue
+        h = re.sub(r"^\w+://", "", url).split("/")[0].split(":")[0].lower()
+        hosts |= {h, h[4:]} if h.startswith("api.") else {h}
+    return hosts
+
+
+def opens(d, h):
+    return d == "*" or d == h or (d.startswith("*.") and (h == d[2:] or h.endswith(d[1:])))
 
 
 def validate(cfg):
-    """Without agents.sandbox, refuse allowlist entries that run code. Lists every bad entry at once."""
-    agents = cfg.get("agents") or {}
-    if agents.get("sandbox") or ((agents.get("claude_settings") or {}).get("sandbox") or {}).get("enabled"):
-        return
-    bad = [e for e in agents.get("allowed_tools") or [] if unsafe(str(e))]
+    """Refuse sandbox allowedDomains that open a host where an instance token works. Lists every bad entry."""
+    sb = ((cfg.get("agents") or {}).get("claude_settings") or {}).get("sandbox") or {}
+    domains = [str(d).lower() for d in (sb.get("network") or {}).get("allowedDomains") or []]
+    hosts = sorted(token_hosts(cfg))
+    bad = {d: h for d in domains for h in reversed(hosts) if opens(d, h)}   # one line per entry
     if bad:
-        raise ConfigError("\n".join([f'agents.allowed_tools: "{e}" runs repository code as you.' for e in bad] + [
-            "Remove these entries, or turn on agents.claude_settings.sandbox (needs bwrap and socat), "
-            "or set agents.sandbox: true after you isolate tq (see README, Security notes)."]))
+        raise ConfigError("\n".join(f'agents.claude_settings.sandbox.network.allowedDomains: "{d}" opens {h}, '
+                                     "where your token works." for d, h in bad.items()))
 
 
 def db_path(cfg):

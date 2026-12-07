@@ -18,7 +18,7 @@ How it works: `CONCEPT.md` (behaviour) and `SPEC.md` (contracts, including the m
 ## Requirements
 
 - Linux or WSL2 (macOS should work but is untested), Python 3.12+, [uv](https://docs.astral.sh/uv/), git,
-  [bubblewrap](https://github.com/containers/bubblewrap) (`tq serve` refuses to start without it when a repo has checks)
+  [bubblewrap](https://github.com/containers/bubblewrap) and `socat` (Claude's sandbox for agents; checks also run in bubblewrap)
 - Claude Code 2.1.x with a Claude subscription (Pro or Max), logged in
 - A token for each code host or tracker: `GITHUB_TOKEN`, `GITLAB_TOKEN` or `JIRA_TOKEN` (for GitHub: `export GITHUB_TOKEN=$(gh auth token)`)
 
@@ -57,8 +57,10 @@ Read these before you let tq work on a repository you care about.
 Agents run as you, with your credentials.
 
 Enforced by tq:
-- Without `agents.sandbox: true`, tq refuses a config whose allowlist has entries that run repository code or
-  change git config. The error names each entry.
+- Agents need a sandbox. `tq serve` and every session start refuse when neither
+  `agents.claude_settings.sandbox.enabled` nor `agents.sandbox: true` is set. The error says what to add.
+- A config whose `sandbox.network.allowedDomains` covers an instance host (`api.github.com`, `github.com`,
+  `*.github.com`, `*`, your GitLab or Jira host) does not load. The error names each entry.
 - The default allowlist has only read-only git, `git add`/`commit` and `tq`.
 - The service pushes. `git push` and the git-config bypasses (`git -c`, `--git-dir`, `git config`,
   `git rebase --exec`) are on the denylist.
@@ -69,35 +71,36 @@ Enforced by tq:
   (`~/.ssh`, `~/.config/gh`, `~/.claude`, ...), the tq config dir and the DB are hidden. The network stays open.
   Add paths with `workflow.check_hide`.
 
-Enforced by Claude Code when `agents.claude_settings.sandbox.enabled` (needs `bwrap` and `socat`; tq refuses to
-start sessions without them):
+Enforced by Claude Code (sandbox, needs `bwrap` and `socat`; sessions do not start without them):
 - Agent Bash commands run in bubblewrap. Writes only in the session folder, `/tmp`, the DB folder and the
   repos' `.git` (not `.git/hooks`, `.git/config`).
-- No network except `network.allowedDomains`.
-- `~/.ssh`, `~/.config/gh`, `~/.config/tq/env` and `~/.claude/.credentials.json` are hidden.
+- No network except `network.allowedDomains`, so no path to GitHub, GitLab or Jira.
+- Credential files (`~/.ssh`, `~/.config/gh`, `~/.git-credentials`, `~/.claude.json`,
+  `~/.claude/.credentials.json`, ...) and `~/.config/tq/env` are hidden from Bash.
 - No unsandboxed fallback (`failIfUnavailable`, `allowUnsandboxedCommands: false`).
-- Ceiling: the DB folder includes other tasks' worktrees, refs in the repo `.git` are writable, and the
-  Read/Edit/WebFetch tools are not in bwrap.
 
-Enforced by Claude Code when `agents.claude_settings.sandbox.enabled` (Linux: `apt install bubblewrap socat`):
-- Agent Bash commands run in bubblewrap: writes only in the session folder, `/tmp`, tq's DB folder and the repos' `.git`.
-- No network except `allowedDomains`.
-- `~/.ssh`, `~/.config/gh`, `~/.config/tq/env` and Claude's credentials are hidden. `.git/hooks` and `.git/config` are read-only.
-- Sessions refuse to start without bwrap and socat (no fail-open).
+Enforced by Claude Code (restricted mode, every session starts with
+`--restricted --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch`):
+- Read, Edit and Write work only in the session folder (and `--add-dir`). `/proc` files are refused.
+- No WebFetch, no MCP servers, no claude.ai connectors.
+- User, project and local settings files are ignored: no user hooks, plugins or permission rules, and a hook
+  planted in `<session>/.claude/settings.json` does not run. Writes to settings files need a person.
+- Agents lose your plugins and skills.
 
-Not enforced:
-- The denylist is prefix matching. Aliases, environment variables, scripts and hook files get around it.
-- In `auto` mode, the classifier can approve any unlisted command, including test runners that run repo code.
-- `claude --bg` sessions run with the background service's environment. tq blanks its own token variables there; other variables of that environment and your `gh` login stay visible.
-- Agents can read `~/.config/tq/env` and `~/.ssh` through Bash. The `Read(...)` denies cover only the Read tool.
-- tq does not verify `agents.sandbox: true`. Recommended: turn on the Claude sandbox (bwrap + socat), or run tq as
-  a separate user or in a container.
+Not enforced (ceiling):
+- The DB folder holds other tasks' worktrees, and refs in the repo `.git` are writable.
+- `claude --bg` sessions get the background service's environment. Token variables there are visible to
+  sandboxed Bash, but Bash has no network path to the hosts.
+- The denylist is prefix matching. In `auto` mode the classifier can approve any unlisted command,
+  including test runners that run repo code (inside the sandbox).
+- tq does not verify `agents.sandbox: true`. Set it only when tq and Claude's background service run as a
+  separate user or in a container without your keys.
 
-Ceiling of the Claude sandbox: the DB folder includes other tasks' worktrees, refs in the repo `.git` are
-writable, and the Read/Edit/WebFetch tools are not in bwrap.
-
-Recommendation: for repositories you care about, turn on the Claude sandbox (bwrap + socat), or run tq as a
-separate user or in a container without your keys and set `agents.sandbox: true`.
+How to check:
+- `uv run pytest -m live tests/live/test_agent_isolation_live.py` (needs `bwrap`, `socat`, `claude` and a `gh`
+  login). It starts Claude with tq's flags and sandbox, asks it to run `gh api user`, `curl` with your gh token
+  and to read `~/.config/gh/hosts.yml`, and fails when your login or a token shows up in a tool result.
+- By hand: in `claude agents`, attach to a running agent and ask it to run `gh api user`. It must fail.
 
 **Untrusted input.** Only text from trusted authors reaches agents as instructions: your token's user plus the
 instance's `trusted_authors`. A PR comment from someone else does not start a fix run, a ticket comment from
