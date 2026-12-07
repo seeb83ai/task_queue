@@ -158,7 +158,7 @@ def start(db_path, host, port, cfg=None):
             body = self.body({"/api/tasks": {"input", "priority", "repo"}}.get(path, ACTION_KEYS if m else set()))
             with contextlib.closing(store.connect(db_path)) as db:
                 if path == "/api/tasks":
-                    tid = actions.add(db, body.get("input", ""), priority=body.get("priority", "P2"),
+                    tid = actions.add(db, body.get("input", ""), priority=body.get("priority"),
                                       repo=body.get("repo") or None, source="user", cfg=cfg or {})
                     return 201, {"id": tid}
                 if m:

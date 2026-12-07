@@ -23,25 +23,22 @@ class NotFound(LookupError):
 PRIORITIES = ("P0", "P1", "P2", "P3")
 
 
-def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
-    if priority not in ("P0", "P1", "P2", "P3"):
+def add(db, text, *, priority=None, proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
+    if priority is not None and priority not in PRIORITIES:
         raise Invalid("priority must be P0..P3")
     if repo and repo not in config.repos(cfg or {}):
         raise Invalid(f"unknown repo {repo}")
     text = text.strip()
     if not text:
         raise Invalid("input is empty")
-    if priority not in PRIORITIES:
-        raise Invalid("priority must be P0..P3")
     if source is None:
         run = run_here(db)
         source = f"agent:{run['id']}" if run else "user"
     state = "proposed" if proposed else "new"
     plan_mode = plan_mode or (cfg or {}).get("workflow", {}).get("plan_mode", "light")
     if "\n" not in text and (found := platforms.resolve(cfg or {}, text)):
-        tid = import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo,
-                            priority=priority)
-        store.update_task(db, tid, plan_mode=plan_mode)
+        tid = import_ticket(db, cfg or {}, found[0], found[1], source=source, state=state, repo=repo)
+        store.update_task(db, tid, plan_mode=plan_mode, **({"priority": priority} if priority else {}))
         return tid
     title = text.splitlines()[0][:120]
     if proposed:
@@ -50,7 +47,7 @@ def add(db, text, *, priority="P2", proposed=False, source=None, repo=None, cfg=
                          (source, title, *open_states)).fetchone()
         if dup:
             raise Invalid(f"duplicate of open task {dup[0]}")
-    return store.add_task(db, title=title, body=text, source=source, priority=priority, repo=repo, state=state,
+    return store.add_task(db, title=title, body=text, source=source, priority=priority or "P2", repo=repo, state=state,
                           plan_mode=plan_mode)
 
 

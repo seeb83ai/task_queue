@@ -95,6 +95,15 @@ def test_import_file_ticket(env, setup):
         actions.add(db, "file:bug", cfg=cfg)
 
 
+def test_add_explicit_priority_overrides_ticket(env, setup):
+    db, cfg, _ = setup
+    (env / "tickets").mkdir(exist_ok=True)
+    (env / "tickets" / "p1.md").write_text("---\ntitle: A\npriority: P1\n---\nx\n")
+    (env / "tickets" / "none.md").write_text("---\ntitle: B\n---\nx\n")
+    assert store.get_task(db, actions.add(db, "file:p1", cfg=cfg, priority="P0"))["priority"] == "P0"
+    assert store.get_task(db, actions.add(db, "file:none", cfg=cfg, priority="P3"))["priority"] == "P3"
+
+
 def test_approve_pulls_unknown_external_blocker(env, setup):
     db, cfg, tid = setup
     (env / "tickets").mkdir(exist_ok=True)

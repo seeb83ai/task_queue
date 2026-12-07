@@ -178,8 +178,8 @@ def test_add_stores_known_repo(db):
     assert (store.get_task(db, tid)["repo"], store.get_task(db, tid)["priority"]) == ("api", "P1")
 
 
-@pytest.mark.parametrize("tracker_prio, expected", [("P0", "P0"), (None, "P3")])
-def test_import_ticket_priority_tracker_wins_else_fallback(db, monkeypatch, tracker_prio, expected):
+@pytest.mark.parametrize("tracker_prio, expected", [("P0", "P3"), (None, "P3")])
+def test_import_ticket_priority_explicit_wins_over_tracker(db, monkeypatch, tracker_prio, expected):
     from tq import platforms
     from tq.models import Ticket
 
