@@ -24,7 +24,7 @@ def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
 
 def test_resume_command_uses_the_full_session_id(monkeypatch):
     out = '[{"id": "ab12", "sessionId": "ab12-full-uuid"}]'
-    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": "", "returncode": 0}))
     argv = agents.command(CFG, name="n", prompt="checks failed", model="m", effort="e", resume="ab12")
     assert argv[argv.index("--resume") + 1] == "ab12-full-uuid"
 
@@ -61,7 +61,7 @@ def test_status_mapping(entry, expected):
 
 def test_list_sessions_skips_interactive(monkeypatch):
     out = '[{"kind": "interactive", "sessionId": "x", "status": "busy"}, {"id": "ab12", "pid": 1, "status": "idle"}]'
-    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": "", "returncode": 0}))
     assert agents.list_sessions() == {"ab12": "waiting"}
 
 
@@ -78,3 +78,28 @@ def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
     assert str(tmp_path / ".tq-prompt-7.md") in seen[0][-1]
     agents.start({}, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
     assert seen[1][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()
+
+
+def _fake_list(monkeypatch, *, rc, out="", err=""):
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": err, "returncode": rc}))
+
+
+def test_full_id_reports_a_failed_list_not_a_missing_session(monkeypatch):
+    _fake_list(monkeypatch, rc=1, err="service down")
+    with pytest.raises(agents.AgentError) as e:
+        agents.full_id("ab12")
+    assert "exit 1" in str(e.value) and "service down" in str(e.value) and "no session" not in str(e.value)
+
+
+def test_exists_and_list_sessions_raise_on_a_failed_list(monkeypatch):
+    _fake_list(monkeypatch, rc=1, err="service down")
+    with pytest.raises(agents.AgentError, match="service down"):
+        agents.exists("ab12")
+    with pytest.raises(agents.AgentError, match="service down"):
+        agents.list_sessions()
+
+
+def test_full_id_of_an_unlisted_session_says_no_session(monkeypatch):
+    _fake_list(monkeypatch, rc=0, out='[{"id": "cd34", "sessionId": "x"}]')
+    with pytest.raises(agents.AgentError, match="no session ab12 to resume"):
+        agents.full_id("ab12")
