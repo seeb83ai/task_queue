@@ -17,6 +17,7 @@ $notes
 - `git add` the resolved files and run `GIT_EDITOR=true git rebase --continue` until the rebase is complete.
 - Run the tests that cover the conflicted files.
 - Never push: the service force-pushes with lease.
+- Write learnings with `tq note "<text>"`.
 - Ideas outside the scope: `tq add --proposed` with this text: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader: first WHY, then WHAT. Technical detail can follow. Example:
 tq add "Retry failed PR replies one by one
 
