@@ -118,5 +118,6 @@ def resume(db, cfg, run, message):
     task = store.get_task(db, run["task_id"])
     cwd = config.session_dir(cfg, session(task["id"]))
     model, effort = config.model(cfg, "plan")
-    agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
+    sid = agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
                  name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)
+    store.update_run(db, run["id"], session_id=sid)

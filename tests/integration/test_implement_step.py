@@ -5,6 +5,7 @@ from tq import actions, store
 from tq.platforms import PlatformError
 from tq.platforms.fake import Fake
 from tq.steps import implement
+from tq.steps.common import WAITING
 
 from conftest import git as sh
 
@@ -121,6 +122,25 @@ def test_retry_after_exhausted_checks_starts_new_run(env, setup, fake_claude):
     fake_claude.wait_idle()
     implement.tick(db, cfg)
     assert store.get_task(db, tid)["state"] == "in_review"
+
+
+def test_red_checks_resume_stores_new_session_and_stops_old(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    fake_claude.behave('case "$FAKE_PROMPT" in *"checks failed"*) sleep 5 ;; '
+                       '*) cd api && git commit -q --allow-empty -m wip && tq done ;; esac')
+    implement.tick(db, cfg)
+    old = db.execute("SELECT session_id FROM runs WHERE task_id=?", (tid,)).fetchone()[0]
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)                                       # red checks: resume
+    new = next(k for k, s in fake_claude.sessions().items() if s.get("status") == "busy")
+    run = db.execute("SELECT * FROM runs WHERE task_id=?", (tid,)).fetchone()
+    assert new != old and run["session_id"] == new
+    assert "pid" not in fake_claude.sessions()[old]
+    argvs = [c["argv"] for c in fake_claude.calls()]
+    assert argvs.index(["stop", old]) < next(i for i, a in enumerate(argvs) if "--resume" in a)
+    implement.tick(db, cfg)
+    assert not (store.get_task(db, tid)["attention"] or "").startswith(WAITING)
+    assert db.execute("SELECT result FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running"
 
 
 def test_no_commits_counts_as_failed_check(env, setup, fake_claude):

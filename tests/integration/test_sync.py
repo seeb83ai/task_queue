@@ -83,6 +83,9 @@ def test_description_change_while_planning_resumes_session(setup, fake_claude):
     sync.tick(db, cfg)
     call = next(c for c in fake_claude.calls() if "--resume" in c["argv"])
     assert call["argv"][call["argv"].index("--resume") + 1] == "p1aaaaaa-0000-4000-8000-000000000000" and "Changed body" in call["argv"][-1]
+    new = db.execute("SELECT session_id FROM runs WHERE task_id=?", (tid,)).fetchone()[0]
+    assert new != "p1aaaaaa" and new in fake_claude.sessions()
+    assert "pid" not in fake_claude.sessions()["p1aaaaaa"]
 
 
 def test_description_change_after_approval_needs_user_once(setup):

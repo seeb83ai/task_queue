@@ -3,7 +3,8 @@
 
 State lives in $FAKE_CLAUDE_HOME/sessions.json; every call is appended to calls.jsonl.
 A --bg session runs $FAKE_CLAUDE_BEHAVIOR (a shell snippet) in its cwd with FAKE_PROMPT set,
-then turns idle. FAKE_CLAUDE_FAIL makes --bg fail with that message.
+then turns idle. --resume starts a NEW session (new id) and leaves the old one untouched, like the
+real CLI. FAKE_CLAUDE_FAIL makes --bg fail with that message.
 """
 import fcntl
 import json
@@ -56,17 +57,18 @@ elif "--bg" in args:
         print(os.environ["FAKE_CLAUDE_FAIL"])
         sys.exit(1)
     name = args[args.index("-n") + 1]
-    if "--resume" in args:                   # like the real CLI: only the full UUID resumes
+    sid = secrets.token_hex(4)
+    note = ""
+    if "--resume" in args:                   # like the real CLI: only the full UUID resumes, and a new session starts
         full = args[args.index("--resume") + 1]
         assert len(full) == 36, f"--resume needs the full session id, got {full}"
-        sid = full[:8]
-    else:
-        sid = secrets.token_hex(4)
+        note = (f"note: session {full[:8]} is already running in the background, so this started a copy as {sid}. "
+                f"`claude attach {full[:8]}` opens the original.\n")
     update(lambda d: d.update({sid: {"name": name, "cwd": os.getcwd(), "kind": "background",
                                       "status": "busy", "state": "working", "pid": os.getpid()}}))
     env = {**os.environ, "FAKE_PROMPT": args[-1], "FAKE_SESSION": sid}
     subprocess.Popen([sys.argv[0], "_run", sid], env=env, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print(f"Starting background service…\nbackgrounded · {sid} · {name}")
+    print(f"{note}Starting background service…\nbackgrounded · {sid} · {name}")
 else:
     sys.exit(f"fake claude: unsupported args {args}")
