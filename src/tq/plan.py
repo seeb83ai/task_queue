@@ -124,7 +124,8 @@ def parse(text, repos):
         title = s.get("title")
         if not isinstance(title, str) or not title.strip():
             problems.append(f"{where}: missing title")
-        blocked = _list(s.get("blocked_by"), f"{where}: blocked_by", problems)
+        blocked = list(dict.fromkeys(_list(s.get("blocked_by"), f"{where}: blocked_by", problems)))
+        s["blocked_by"] = blocked  # ponytail: dedupe here so approve never inserts a dep twice
         if isinstance(k, str):
             edges[k] = blocked
         for b in blocked:

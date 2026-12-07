@@ -282,3 +282,17 @@ def test_retry_keeps_a_failed_approval_resumable(env, setup, monkeypatch):
     monkeypatch.setattr(Files, "create", real)
     actions.act(db, cfg, tid, "approve")
     assert len(_ticket_files(env)) == 3 and store.get_task(db, tid)["state"] == "approved"
+
+
+def test_approve_dedupes_blocked_by(env, setup):
+    db, cfg, tid = setup
+    (env / "tickets").mkdir(exist_ok=True)
+    (env / "tickets" / "ext.md").write_text("---\ntitle: External\n---\nx\n")
+    store.update_task(db, tid, plan_md=PLAN.replace("blocked_by: [cfg]", "blocked_by: [cfg, cfg, file:ext, file:ext]"))
+    actions.act(db, cfg, tid, "approve")
+    assert store.get_task(db, tid)["state"] == "approved"
+    exts = [t for t in store.list_tasks(db) if t["ext_ref"] == "file:ext"]
+    assert len(exts) == 1
+    deps = store.list_table(db, "deps")
+    assert len([d for d in deps if exts[0]["id"] == d["blocked_by_id"]]) == 1
+    assert len({(d["task_id"], d["blocked_by_id"]) for d in deps}) == len(deps)
