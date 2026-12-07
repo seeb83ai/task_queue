@@ -44,6 +44,8 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         listed = agents.list_sessions() if cands else {}
         resume = next((c for c in cands if c in listed), None)
         wt = worktree(cfg, pr)
+        if role != "fix_rebase" and git.rebase_in_progress(wt):
+            git.run("rebase", "--abort", cwd=wt)   # a fix_rebase leftover (PR 7); no other run is active on the PR
         model, effort = config.model(cfg, role)
         store.update_run(db, run_id, model=model)
         sid = agents.start(
@@ -89,6 +91,13 @@ def finish_fix(db, cfg, run):
     try:
         sha = git.push(repo["path"], wt, pr["branch"], lease=pr["pushed_sha"] if run["role"] == "fix_rebase" else None)
     except git.GitError as e:
+        if run["role"] in ("fix_ci", "fix_review") and local_rewrite(repo, pr, wt):
+            # the agent rewrote history (e.g. rebased onto main): rebase() pushes with the lease on pushed_sha.
+            # Stop this run first: rebase() may start a fix_rebase run, and runs_tick must not finish this one again.
+            store.update_run(db, run["id"], result="stopped")
+            agents.stop(run["session_id"], cfg)
+            rebase(db, cfg, pr, repo, cfg.get("workflow", {}).get("fix_rounds_per_pr", 5))
+            return
         store.update_run(db, run["id"], result="failed")
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
         agents.stop(run["session_id"], cfg)
@@ -97,6 +106,14 @@ def finish_fix(db, cfg, run):
     db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (sha, pr["id"]))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"], cfg)
+
+
+def local_rewrite(repo, pr, wt):
+    """A rejected push whose remote head is not in the local history; by ancestry, as git output can be localized."""
+    try:
+        return not git.is_ancestor(wt, git.remote_head(repo["path"], pr["branch"]))
+    except git.GitError:
+        return False                                    # auth, network: the user decides
 
 
 def poll(db, cfg, pr):
