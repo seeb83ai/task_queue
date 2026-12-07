@@ -47,7 +47,7 @@ def start(db, cfg, task, run_id):
     cwd = config.session_dir(cfg, session(task["id"]))
     return agents.start(
         cfg, cwd=cwd, run_id=run_id, db=db_file(db), config=config.path(),
-        name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort,
+        name=agents.session_name(task["id"], run_id, f"plan · {task['title'][:40]}"), model=model, effort=effort,
         prompt=prompt(db, task, wts, cwd / "TQ_PLAN.md"))
 
 
@@ -129,6 +129,7 @@ def resume(db, cfg, run, message):
     cwd = config.session_dir(cfg, session(task["id"]))
     model, effort = config.model(cfg, "plan")
     sid = agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
-                 name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)
+                 name=agents.session_name(task["id"], run["id"], f"plan · {task['title'][:40]}"), model=model, effort=effort,
+                       prompt=message)
     store.update_run(db, run["id"], session_id=sid)
     return sid

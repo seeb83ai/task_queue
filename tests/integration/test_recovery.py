@@ -24,7 +24,7 @@ def test_restart_during_implement_completes(env, cfg, fake_claude):
     assert store.get_task(db, tid)["state"] == "in_review"
 
 
-def test_crash_between_claim_and_start_is_reset(env, cfg):
+def test_crash_between_claim_and_start_is_reset(env, cfg, fake_claude):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="new")
     store.claim(db, tid, from_state="new", to_state="planning", role="plan")   # no session_id yet
@@ -32,6 +32,45 @@ def test_crash_between_claim_and_start_is_reset(env, cfg):
     assert store.get_task(db, tid)["state"] == "new"
     assert store.list_table(db, "runs")[0]["result"] == "failed"
     assert "never got a session" in store.get_task(db, tid)["attention"]
+
+
+def test_crash_after_spawn_adopts_session(env, cfg, fake_claude):
+    fake_claude.behave("sleep 5")
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    plan.tick(db, cfg)
+    db.execute("UPDATE runs SET session_id=NULL")   # the lost write
+    db.close()                                      # daemon dies
+    db = store.connect(env / "tq.db")
+    daemon.recover(db)
+    [run] = store.list_table(db, "runs")
+    assert run["result"] == "running" and run["session_id"] == next(iter(fake_claude.sessions()))
+    assert store.get_task(db, tid)["state"] == "planning"
+    plan.tick(db, cfg)
+    assert sum("--bg" in c["argv"] for c in fake_claude.calls()) == 1
+
+
+def test_exited_matching_session_is_not_adopted(env, cfg, fake_claude):
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    store.claim(db, tid, from_state="new", to_state="planning", role="plan")
+    fake_claude.add("abcd1234", name="tq#1 run1 plan · t")
+    fake_claude.exit("abcd1234")
+    daemon.recover(db)
+    assert store.get_task(db, tid)["state"] == "new"
+    assert store.list_table(db, "runs")[0]["result"] == "failed"
+
+
+def test_done_run_without_session_adopts_live_session(env, cfg, fake_claude):
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    store.claim(db, tid, from_state="new", to_state="planning", role="plan")
+    store.update_run(db, 1, result="done")
+    fake_claude.add("abcd1234", name="tq#1 run1 plan · t")
+    fake_claude.add("beef0000", name="tq#1 run12 plan · t")
+    daemon.recover(db)
+    [run] = store.list_table(db, "runs")
+    assert run["result"] == "done" and run["session_id"] == "abcd1234"
 
 
 def test_sweep_fails_only_stale_zombies(env, cfg):

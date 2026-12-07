@@ -51,7 +51,7 @@ def start(db, cfg, task, run_id):
     checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
     return agents.start(
         cfg, cwd=config.session_dir(cfg, name), run_id=run_id, db=db_file(db), config=config.path(),
-        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
+        name=agents.session_name(task["id"], run_id, f"impl · {task['title'][:40]}"), model=model, effort=effort,
         prompt=render("implement", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none)",
                       plan=task["plan_md"] or task["body"], notes=notes(db, task["id"]), checks=checks,
                       worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
@@ -203,7 +203,7 @@ def resume(db, cfg, run, message):
     model, effort = config.model(cfg, "implement")
     sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, task_prs(db, task["id"]))[0]),
                        run_id=run["id"], db=db_file(db), config=config.path(),
-                       name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
+                       name=agents.session_name(task["id"], run["id"], f"impl · {task['title'][:40]}"), model=model, effort=effort,
                        resume=run["session_id"], prompt=message)
     store.update_run(db, run["id"], session_id=sid)
     return sid

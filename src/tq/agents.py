@@ -121,6 +121,19 @@ def list_sessions():
     return {e["id"]: map_status(e) for e in entries if "id" in e}
 
 
+def session_name(task_id, run_id, label):
+    """Every session name carries task and run id: `find_live` re-finds a session whose id was never stored."""
+    return f"tq#{task_id} run{run_id} {label}"
+
+
+def find_live(task_id, run_id):
+    """Short id of a live session named for this run, else None. A failed list raises AgentError."""
+    # ponytail: two tq databases that share one Claude background service can reuse task and run ids; add a cwd check if that matters
+    prefix = session_name(task_id, run_id, "")   # the trailing space keeps run1 from matching run12
+    return next((e["id"] for e in _agent_list()
+                 if e.get("name", "").startswith(prefix) and "id" in e and map_status(e) != "exited"), None)
+
+
 def exists(short):
     """Is the session still listed (not removed with `claude rm`)? A failed list raises AgentError."""
     return any(e.get("id") == short for e in _agent_list())

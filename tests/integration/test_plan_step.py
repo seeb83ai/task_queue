@@ -32,7 +32,7 @@ def test_plan_run_submits_plan(env, cfg, repo, fake_claude):
     assert task["state"] == "planning" and run["role"] == "plan" and run["session_id"]
 
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
-    assert call["argv"][-2] == "tq#1 plan · Rate limiting"
+    assert call["argv"][-2] == "tq#1 run1 plan · Rate limiting"
     assert "TQ_RUN_ID" not in call["env"]   # agents find their run by CLAUDE_CODE_SESSION_ID
     wt = env / "wt" / f"plan-{tid}" / "api"
     assert call["cwd"] == str(wt.parent)

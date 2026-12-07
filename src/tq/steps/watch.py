@@ -47,7 +47,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         store.update_run(db, run_id, model=model)
         sid = agents.start(
             cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=resume,
-            name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
+            name=agents.session_name(task["id"], run_id, f"{role} · {pr['repo']}#{pr['number']}"), model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
         store.update_run(db, run_id, session_id=sid)
@@ -63,7 +63,7 @@ def resume_fix(db, cfg, run, message):
     task = store.get_task(db, run["task_id"])
     model, effort = config.model(cfg, run["role"])
     sid = agents.start(cfg, cwd=worktree(cfg, pr).parent, run_id=run["id"], db=db_file(db), config=config.path(),
-                       resume=run["session_id"], name=f"tq#{task['id']} {run['role']} · {pr['repo']}#{pr['number']}",
+                       resume=run["session_id"], name=agents.session_name(task["id"], run["id"], f"{run['role']} · {pr['repo']}#{pr['number']}"),
                        model=model, effort=effort, prompt=message)
     store.update_run(db, run["id"], session_id=sid)
     return sid

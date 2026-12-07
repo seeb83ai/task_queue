@@ -6,7 +6,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tq import store
+from tq import agents, store
 from tq.steps import common, implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
@@ -62,12 +62,21 @@ RESUME_STATE = {"plan": ("planning", "new"), "implement": ("implementing", "appr
 
 
 def recover(db, older_than=timedelta(0)):
-    """A run without a session never started (crash between claim and start, or a failed start).
+    """A run without a session id: adopt a live session that carries its name (crash between spawn and
+    the session_id write, or `tq done` while the daemon was down). Without one, a running run never
+    started (crash between claim and start, or a failed start): fail it and reset the task.
     At startup older_than=0 takes all; the sweep takes only runs older than STALE_START.
-    Runs with sessions are adopted; the steps' session watching handles exited ones."""
+    Runs with sessions are adopted; the steps' session watching handles exited ones.
+    `claude agents` failing raises AgentError: failing the run would start a duplicate agent."""
     cutoff = (datetime.now(UTC) - older_than).isoformat(timespec="seconds")
-    for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL AND started_at <= ?",
+    for run in db.execute("SELECT * FROM runs WHERE result IN ('running','done') AND session_id IS NULL AND started_at <= ?",
                           (cutoff,)).fetchall():
+        sid = agents.find_live(run["task_id"], run["id"])
+        if sid:
+            store.update_run(db, run["id"], session_id=sid)
+            continue
+        if run["result"] != "running":
+            continue
         store.update_run(db, run["id"], result="failed")
         task = store.get_task(db, run["task_id"])
         store.update_task(db, task["id"], attention=f"run {run['id']} ({run['role']}) never got a session; retry")

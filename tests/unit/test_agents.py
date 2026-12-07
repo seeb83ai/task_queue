@@ -9,6 +9,10 @@ CFG = {
 }
 
 
+def test_session_name():
+    assert agents.session_name(3, 7, "plan · x") == "tq#3 run7 plan · x"
+
+
 def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
     argv = agents.command(CFG, name="tq#1 plan · x", prompt="do it", model="opus", effort="high",
                           add_dirs=[tmp_path / "a", tmp_path / "b"])
