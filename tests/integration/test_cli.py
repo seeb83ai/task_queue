@@ -116,7 +116,7 @@ def test_install_service(env, capsys, monkeypatch):
     assert "ExecStart=" in unit and " serve" in unit
     assert "EnvironmentFile=-%h/.config/tq/env" in unit
     assert f"Environment=TQ_CONFIG={env / 'config.yaml'}" in unit
-    assert "Environment=PATH=" in unit
+    assert "Environment=PATH=" in unit and "KillMode=process" in unit
     out = capsys.readouterr().out
     assert "systemctl --user enable --now tq" in out and "loginctl enable-linger" in out
 

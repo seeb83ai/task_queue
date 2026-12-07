@@ -176,6 +176,8 @@ ExecStart={exe} serve
 EnvironmentFile=-%h/.config/tq/env
 Environment=TQ_CONFIG={config}
 Environment=PATH={path}
+# keep Claude's background daemon and agents alive when tq stops or restarts
+KillMode=process
 Restart=on-failure
 RestartSec=10
 

@@ -5,6 +5,7 @@ import pytest
 from tq import actions, daemon, store, usage
 from tq.platforms.fake import Fake
 from tq.steps import implement, plan as plan_step
+from tq.steps import common
 from tq.steps.common import WAITING
 
 PLAN = """---
@@ -64,7 +65,8 @@ def limited(db, cfg, fake_claude, monkeypatch, exit=False, resets_at=None):
     else:
         fake_claude.wait_idle()
     fake_claude.rate_limit(run["session_id"], resets_at or epoch(60))
-    implement.tick(db, cfg)
+    for _ in range(common.MAX_MISSES if exit else 1):
+        implement.tick(db, cfg)
     run = store.get_run(db, run["id"])
     assert run["result"] == "rate_limited"
     return run
@@ -112,7 +114,8 @@ def test_second_rate_limit_never_moves_the_pause_back(setup, fake_claude, monkey
     run = limited(db, cfg, fake_claude, monkeypatch, exit=True, resets_at=resets)
     store.update_run(db, run["id"], result="running", ended_at=None)
     fake_claude.rate_limit(run["session_id"], epoch(30))
-    implement.tick(db, cfg)
+    for _ in range(common.MAX_MISSES):
+        implement.tick(db, cfg)
     assert store.get_run(db, run["id"])["result"] == "rate_limited"
     assert store.get_meta(db, "rate_limited_until") == iso(resets)
 
@@ -164,7 +167,8 @@ def test_rate_limits_are_no_failures(setup, fake_claude, monkeypatch):
         assert resumed["result"] == "running"         # the run cap of 1 does not stop the resume
         fake_claude.exit(resumed["session_id"])
         fake_claude.rate_limit(resumed["session_id"], epoch(60))
-        implement.tick(db, cfg)
+        for _ in range(common.MAX_MISSES):
+            implement.tick(db, cfg)
         assert store.get_run(db, run["id"])["result"] == "rate_limited"
     task = store.get_task(db, tid)
     assert (task["state"], task["attention"]) == ("implementing", None)
