@@ -18,4 +18,8 @@ $notes
 - Fix code or tests, never weaken a test to make it pass.
 - Commit in the worktree. Never push: the service pushes.
 - Write learnings with `tq note "<text>"`.
+- Ideas outside the scope: `tq add --proposed` with this text: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader: first WHY, then WHAT. Technical detail can follow. Example:
+tq add "Retry failed PR replies one by one
+
+One failing reply blocks all later replies on every tick, so review answers never arrive. Catch the error per reply and mark only that reply as failed." --proposed
 - When the fix is committed, run `tq done`.

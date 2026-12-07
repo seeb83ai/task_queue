@@ -83,16 +83,16 @@ def test_allowlisted_bot_counts(setup, fake_claude):
 
 def test_comments_during_fix_are_batched_into_next_round(setup, fake_claude):
     db, cfg, tid, pr, fake = setup
-    fake.set_pr(1, comments=[comment("r:1", "first")])
+    fake.set_pr(1, comments=[comment("r:1", "alpha")])
     fake_claude.behave("tq done")
     watch.tick(db, cfg)
-    fake.set_pr(1, comments=[comment("r:1", "first"), comment("r:2", "second", at="2026-01-01T00:00:05Z"),
-                             comment("r:3", "third", at="2026-01-01T00:00:06Z")])
+    fake.set_pr(1, comments=[comment("r:1", "alpha"), comment("r:2", "beta", at="2026-01-01T00:00:05Z"),
+                             comment("r:3", "gamma", at="2026-01-01T00:00:06Z")])
     fake_claude.wait_idle()
     watch.tick(db, cfg)     # finishes round 1 (no commit needed for replies), then starts round 2
     fake_claude.wait_idle()
     second = bg_calls(fake_claude)[1]["argv"][-1]
-    assert "second" in second and "third" in second and "first" not in second
+    assert "beta" in second and "gamma" in second and "alpha" not in second
     assert store.list_table(db, "prs")[0]["fix_rounds"] >= 1
 
 
