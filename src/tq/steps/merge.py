@@ -2,6 +2,8 @@
 import json
 import shutil
 
+import httpx
+
 from tq import config, git, platforms, store
 from tq.steps import watch
 from tq.steps.common import emit, guarded
@@ -10,6 +12,9 @@ from tq.steps.implement import blocked
 
 def setting(cfg, repo, key, default):
     return repo.get(key, cfg["instances"].get(repo.get("instance"), {}).get(key, default))
+
+
+REFUSALS = 5   # 405/409 rounds (merge -> watcher -> merge) before the task needs the user
 
 
 def merge_ready(db, cfg):
@@ -26,6 +31,21 @@ def merge_ready(db, cfg):
             native = setting(cfg, repo, "merge_via", "native") == "native"
             merged = platforms.get(cfg, repo["instance"]).merge(repo.get("project", pr["repo"]), pr["number"],
                                                                 setting(cfg, repo, "merge_method", "squash"), native)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code not in (405, 409):
+                store.update_task(db, pr["task_id"], attention=f"merge of {pr['url']} failed: {e}"[:500])
+                continue
+            # not mergeable right now (conflict, behind): let the watcher look at the PR again and rebase it;
+            # attention would stop the watcher. A permanent refusal (method not allowed) ends in attention.
+            key = f"merge_refused:{pr['id']}"
+            count = int(store.get_meta(db, key) or 0) + 1
+            if count >= REFUSALS:
+                store.set_meta(db, key, None)
+                store.update_task(db, pr["task_id"], attention=f"merge of {pr['url']} refused {count}x: {e}"[:500])
+            else:
+                store.set_meta(db, key, str(count))
+                db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))
+            continue
         except Exception as e:  # noqa: BLE001 – show it on the task instead of failing the step every tick
             store.update_task(db, pr["task_id"], attention=f"merge of {pr['url']} failed: {e}"[:500])
             continue
