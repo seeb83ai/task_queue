@@ -130,12 +130,19 @@ def test_status_ci(gh, runs, status, count, ci):
     assert g.status("acme/api", 9, None).ci == ci
 
 
+@pytest.mark.parametrize("assoc", [{"author_association": "NONE"}, {"author_association": "CONTRIBUTOR"}, {}])
+def test_status_ignores_approval_without_write_access(gh, assoc):
+    g, m = gh
+    pr_routes(m, draft=False, reviews=[{"user": {"login": "x"}, "state": "APPROVED", **assoc}])
+    assert g.status("acme/api", 9, None).approvals == 0
+
+
 def test_status_reviews_threads_comments(gh):
     g, m = gh
     pr_routes(m, draft=False, mergeable_state="behind",
               reviews=[{"user": {"login": "a"}, "state": "CHANGES_REQUESTED"},
-                       {"user": {"login": "a"}, "state": "APPROVED"},
-                       {"user": {"login": "b"}, "state": "APPROVED"},
+                       {"user": {"login": "a"}, "state": "APPROVED", "author_association": "MEMBER"},
+                       {"user": {"login": "b"}, "state": "APPROVED", "author_association": "COLLABORATOR"},
                        {"user": {"login": "c"}, "state": "COMMENTED"}],
               threads=[True, False, False],
               issue_comments=[{"id": 1, "user": {"login": "a", "type": "User"}, "body": "old", "created_at": "2026-01-01T00:00:00Z"},

@@ -98,6 +98,7 @@ instances:
                                # does not allow auto-merge) | service = tq merges
     merge_method: squash
     required_approvals: 1      # 0 when PRs are opened with your own account: GitHub forbids approving your own PR
+                               # on GitHub only approvals from owners, members and collaborators count
     bot_allowlist: []          # bot comments that count as review input
     trusted_authors: []       # your token's user is always trusted; add colleagues whose tickets/comments may reach agents
     import_label: agent        # optional: open issues with this label are imported on every sync
