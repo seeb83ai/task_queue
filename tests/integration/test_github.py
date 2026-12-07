@@ -290,8 +290,10 @@ def test_me_equals_fetch_assignee_for_same_user(gh):
     assert g.me() == g.fetch("acme/api#42").assignee == "Sam-Dev"
 
 
-def _fetch_multi(gh, logins):
+def _fetch_multi(gh, logins, assignee=None):
     g, m = gh
+    if assignee:
+        g = GitHub("github", {**INST, "tracker": {**INST["tracker"], "assignee": assignee}})
     m.get("/user").respond(json={"login": "me-user"})
     m.get("/repos/acme/api/issues/42").respond(json=issue(42, assignees=[{"login": x} for x in logins]))
     m.get("/repos/acme/api/issues/42/sub_issues").respond(json=[])
@@ -308,6 +310,21 @@ def test_fetch_multi_assignee_with_me(gh):
 
 def test_fetch_multi_assignee_foreign(gh):
     assert _fetch_multi(gh, ["sam", "bo"]) == "sam"
+
+
+def test_fetch_multi_assignee_configured_login_case_insensitive(gh):
+    assert _fetch_multi(gh, ["sam", "Bot-Acct"], assignee="bot-acct") == "Bot-Acct"
+
+
+def test_emit_fixed_assignee_skips_user_call(gh):
+    g, m = gh
+    g = GitHub("github", {**INST, "tracker": {**INST["tracker"], "assignee": "bot-acct"}})
+    me = m.get("/user").respond(json={"login": "me-user"})
+    assign = m.post("/repos/acme/api/issues/42/assignees").respond(201, json={})
+    m.post("/repos/acme/api/issues/42/labels").respond(200, json=[])
+    g.emit("acme/api#42", "in_progress")
+    assert json.loads(assign.calls[0].request.content) == {"assignees": ["bot-acct"]}
+    assert not me.called
 
 
 def test_close_pr(gh):

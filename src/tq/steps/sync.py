@@ -68,7 +68,8 @@ def refresh(db, cfg, task):
         return cancel(db, task, "ticket closed")
     me = tracker.me()
     trusted = platforms.trusted_authors(cfg["instances"][task["instance"]], tracker, me)
-    foreign = t.assignee if me and t.assignee and t.assignee != me and task["state"] in CLAIMED else None
+    mine = tracker.owner() if hasattr(tracker, "owner") else me   # ponytail: only GitHub assigns a fixed login
+    foreign = t.assignee if mine and t.assignee and t.assignee.lower() != mine.lower() and task["state"] in CLAIMED else None
     if foreign and foreign == task["reassigned_to"]:
         return foreign   # confirmed at two consecutive syncs; tick applies the cap
     if foreign != task["reassigned_to"]:

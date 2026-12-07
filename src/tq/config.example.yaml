@@ -118,7 +118,7 @@ instances:
     import_label: agent        # optional: open issues with this label are imported on every sync
     projects: [owner/repo]     # repos searched for import_label
     tracker:
-      assignee: me
+      assignee: me   # me = token user, or a fixed GitHub login (GitHub only)
       priority_labels: { "priority:critical": P0, "priority:high": P1, "priority:low": P3 }
       on:
         new:         { add_label: "tq:new" }
