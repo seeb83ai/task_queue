@@ -102,3 +102,63 @@ def test_flag_check_flagged(cmd):
                                  "./gradlew check", "CI=1 npm test", "pytest -q"])
 def test_flag_check_ok(cmd):
     assert actions.flag_check(cmd) is None
+
+
+def _cancel_setup(db, state, monkeypatch):
+    tid = store.add_task(db, title="t", source="user", state=state)
+    run = db.execute("INSERT INTO runs (task_id, role, session_id, started_at) VALUES (?, 'implement', 's1', 'x')",
+                     (tid,)).lastrowid
+    db.execute("INSERT INTO prs (task_id, key, repo, state, url) VALUES (?, 'a', 'api', 'ready', 'u')", (tid,))
+    stopped = []
+    monkeypatch.setattr(actions.agents, "stop", stopped.append)
+    return tid, run, stopped
+
+
+def test_cancel_happy_path(db, monkeypatch):
+    tid, run, stopped = _cancel_setup(db, "implementing", monkeypatch)
+    actions.cancel(db, tid)
+    assert store.get_task(db, tid)["state"] == "cancelled"
+    assert "PRs still open: u" in store.get_task(db, tid)["error"]
+    assert db.execute("SELECT result FROM runs WHERE id=?", (run,)).fetchone()[0] == "stopped"
+    assert db.execute("SELECT state FROM prs WHERE task_id=?", (tid,)).fetchone()[0] == "closed"
+    assert stopped == ["s1"]
+
+
+def test_cancel_lost_race_changes_nothing(db, monkeypatch):
+    tid, run, stopped = _cancel_setup(db, "done", monkeypatch)
+    with pytest.raises(store.InvalidTransition):
+        actions.cancel(db, tid)
+    assert db.execute("SELECT result FROM runs WHERE id=?", (run,)).fetchone()[0] == "running"
+    assert db.execute("SELECT state FROM prs WHERE task_id=?", (tid,)).fetchone()[0] == "ready"
+    assert store.get_task(db, tid)["error"] is None
+    assert stopped == []
+
+
+def test_sync_cancel_swallows_lost_race(db, monkeypatch):
+    from tq.steps import sync
+    tid, _, _ = _cancel_setup(db, "done", monkeypatch)
+    sync.cancel(db, store.get_task(db, tid), "ticket closed")
+    assert store.get_task(db, tid)["error"] is None
+
+
+def test_plan_without_agent_lost_race_keeps_plan_null(db, monkeypatch):
+    from tq.steps import plan as plan_step
+    tid = store.add_task(db, title="t", source="user", state="new", kind="task", plan_mode="none", repo="api")
+    monkeypatch.setattr(plan_step.config, "repos", lambda cfg: {"api": {}})
+
+    def lost(*_):
+        raise store.InvalidTransition("x")
+    monkeypatch.setattr(store, "transition", lost)
+    plan_step.plan_without_agent(db, {})
+    t = store.get_task(db, tid)
+    assert t["plan_md"] is None and t["state"] == "new"
+
+
+def test_submit_plan_cancelled_task_is_invalid(db, monkeypatch):
+    tid = store.add_task(db, title="t", source="user", state="cancelled")
+    run = db.execute("INSERT INTO runs (task_id, role, started_at) VALUES (?, 'plan', 'x')", (tid,)).lastrowid
+    monkeypatch.setattr(actions, "current_run", lambda db: store.get_run(db, run) if hasattr(store, "get_run")
+                        else db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone())
+    with pytest.raises(actions.Invalid):
+        actions.submit_plan(db, {}, "x")
+    assert store.get_task(db, tid)["plan_md"] is None

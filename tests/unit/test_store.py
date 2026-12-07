@@ -57,3 +57,12 @@ def test_schema_is_migrated_once(tmp_path):
     db = store.connect(tmp_path / "t.db")  # second open must not fail
     assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(len(store.MIGRATIONS))
     assert {"head_sha", "head_sha_at"} <= {r[1] for r in db.execute("PRAGMA table_info(prs)")}
+
+
+def test_transition_stale_read_loses(db, monkeypatch):
+    tid = task_in(db, "done")
+    monkeypatch.setattr(store, "get_task", lambda *_: {"state": "in_review"})
+    with pytest.raises(store.InvalidTransition):
+        store.transition(db, tid, "mergeable")
+    monkeypatch.undo()
+    assert store.get_task(db, tid)["state"] == "done"
