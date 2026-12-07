@@ -67,13 +67,18 @@ def run_checks(cfg, task, prs):
     return None
 
 
+PR_FAILED = "push/PR failed: "
+
+
 def open_prs(db, cfg, task, prs):
     (name, paths), repos = worktrees(cfg, task, prs), config.repos(cfg)
     sections = plan_of(task).sections
     subtask = next((v for k, v in sections.items() if k.startswith("Subtask ")), "")
     for pr in prs:
+        if pr["number"]:
+            continue
         r = repos[pr["repo"]]
-        git.push(r["path"], paths[pr["repo"]], name)
+        git.push(r["path"], paths[pr["repo"]], name, force=True)
         vcs = platforms.get(cfg, r.get("instance"))
         title = task["title"] + (f" [{pr['key']}]" if len(prs) > 1 else "")
         body = (f"Closes {task['ext_ref']}\n\n" if task["ext_ref"] else "") + (sections.get(f"PR {pr['key']}") or subtask)
@@ -88,7 +93,11 @@ def finish(db, cfg, run):
     prs = task_prs(db, task["id"])
     failure = run_checks(cfg, task, prs)
     if failure is None:
-        open_prs(db, cfg, task, prs)
+        try:
+            open_prs(db, cfg, task, prs)
+        except (git.GitError, platforms.PlatformError) as e:
+            store.update_task(db, task["id"], attention=f"{PR_FAILED}{e}"[:500])
+            return
         store.transition(db, task["id"], "in_review")
         emit(db, cfg, task, "in_review")
         store.update_run(db, run["id"], result="stopped")
@@ -117,7 +126,8 @@ def tick(db, cfg):
         if run["session_id"]:
             watch(db, run, agents.status(run["session_id"], sessions), back_state="approved")
     for run in db.execute("""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
-                             WHERE r.role='implement' AND r.result='done' AND t.state='implementing'""").fetchall():
+                             WHERE r.role='implement' AND r.result='done' AND t.state='implementing'
+                             AND (t.attention IS NULL OR t.attention NOT LIKE ?)""", (PR_FAILED + "%",)).fetchall():
         finish(db, cfg, dict(run))
 
     free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement")) if may_start(db, cfg) else 0
