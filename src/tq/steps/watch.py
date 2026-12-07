@@ -1,4 +1,6 @@
 """Step 4: poll tracked PRs; mark ready, start fix agents, track mergeability. Only PRs from the prs table."""
+import json
+
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
 from tq.steps.common import db_file, guarded, may_start, notes, render, watch
@@ -21,12 +23,13 @@ def section(task, key):
     return sections.get(f"PR {key}") or next((v for k, v in sections.items() if k.startswith("Subtask ")), task["body"])
 
 
-def start_fix(db, cfg, pr, role, prompt_values):
+def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     """One fix agent per PR. Resumes the implement session when no other run of the task uses it."""
     task = store.get_task(db, pr["task_id"])
     run_id = store.start_pr_run(db, task["id"], pr["id"], role)
     if run_id is None:
         return
+    store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
     busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
     impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
                          ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
@@ -99,7 +102,7 @@ def poll(db, cfg, pr):
         else:
             start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
                 f"### {c.id} by {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f"\n{c.body}"
-                for c in comments)})
+                for c in comments)}, comment_ids=[c.id for c in comments])
         return
     if st.ci in ("green", "none") and st.draft:
         vcs.mark_ready(project, pr["number"])

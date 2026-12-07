@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from tq import actions, git, store
@@ -44,6 +46,20 @@ def test_human_comment_starts_review_fix(setup, fake_claude):
     prompt = bg_calls(fake_claude)[0]["argv"][-1]
     assert "r:5" in prompt and "Please rename foo" in prompt and "x.py:3" in prompt
     assert store.list_table(db, "prs")[0]["last_seen_comment"] == "2026-01-01T00:00:01Z"
+    assert json.loads(run["comment_ids"]) == ["r:5"]
+
+
+def test_reply_to_unknown_comment_is_rejected(setup, fake_claude, monkeypatch):
+    db, cfg, tid, pr, fake = setup
+    run = store.start_pr_run(db, tid, pr, "fix_review")
+    store.update_run(db, run, comment_ids='["r:5"]')
+    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    for bad in ("r:1/../../../x/issues/9/comments?", "r:6"):
+        with pytest.raises(actions.Invalid):
+            actions.reply(db, bad, "x")
+    assert db.execute("SELECT count(*) FROM replies").fetchone()[0] == 0
+    watch.runs_tick(db, cfg)
+    assert fake.prs()[0].get("replies") is None
 
 
 def test_bots_and_own_comments_are_ignored(setup, fake_claude):
@@ -83,6 +99,7 @@ def test_reply_is_queued_and_posted_by_service(setup, fake_claude, monkeypatch):
     db, cfg, tid, pr, fake = setup
     run = store.start_pr_run(db, tid, pr, "fix_review")
     monkeypatch.setenv("TQ_RUN_ID", str(run))
+    store.update_run(db, run, comment_ids='["r:5"]')
     actions.reply(db, "r:5", "Renamed, thanks")
     assert fake.prs()[0].get("replies") is None           # not posted by the agent process
     watch.runs_tick(db, cfg)

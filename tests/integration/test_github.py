@@ -4,6 +4,7 @@ import httpx
 import pytest
 import respx
 
+from tq.platforms import PlatformError
 from tq.platforms.github import GitHub
 
 API = "https://api.github.com"
@@ -198,6 +199,14 @@ def test_reply(gh):
     assert g.reply("acme/api", 9, "i:2", "why?") == "i:78"
     assert json.loads(rr.calls[0].request.content) == {"body": "done"}
     assert json.loads(ic.calls[0].request.content)["body"].startswith("> ")
+
+
+@pytest.mark.parametrize("cid", ["r:1/../../../x/issues/9/comments?", "i:5/../x", "r:5\n", "x:5", "r:"])
+def test_reply_rejects_bad_id(gh, cid):
+    g, m = gh
+    with pytest.raises(PlatformError):
+        g.reply("acme/api", 9, cid, "x")
+    assert m.calls.call_count == 0
 
 
 def test_enterprise_graphql_url(monkeypatch):

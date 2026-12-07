@@ -140,6 +140,8 @@ class GitLab:
         return "\n\n".join(parts)
 
     def reply(self, project, iid, comment_id, text):
+        if not re.fullmatch(r"d:[0-9a-f]+:\d+", comment_id):
+            raise platforms.PlatformError(f"invalid GitLab comment id {comment_id!r}")
         _, discussion, _ = comment_id.split(":", 2)
         note = self._send("POST", self._mr(project, iid) + f"/discussions/{discussion}/notes", {"body": text})
         return f"d:{discussion}:{note['id']}"
