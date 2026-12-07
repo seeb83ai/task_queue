@@ -103,3 +103,30 @@ def test_full_id_of_an_unlisted_session_says_no_session(monkeypatch):
     _fake_list(monkeypatch, rc=0, out='[{"id": "cd34", "sessionId": "x"}]')
     with pytest.raises(agents.AgentError, match="no session ab12 to resume"):
         agents.full_id("ab12")
+
+
+def _resume_run(monkeypatch, stop_rc):
+    seen = []
+    def fake_run(argv, **k):
+        seen.append(argv)
+        P = lambda out="", err="", rc=0: type("P", (), {"stdout": out, "stderr": err, "returncode": rc})
+        if argv[:2] == ["claude", "stop"]:
+            return P(err="boom" if stop_rc else "", rc=stop_rc)
+        if argv[:2] == ["claude", "agents"]:
+            return P(out='[{"id":"ab12","sessionId":"ab12-full-uuid"}]')
+        return P(out="backgrounded · cd34 · n")
+    monkeypatch.setattr(agents.subprocess, "run", fake_run)
+    return seen
+
+
+def test_resume_with_a_failed_stop_raises_and_starts_nothing(tmp_path, monkeypatch):
+    seen = _resume_run(monkeypatch, 1)
+    with pytest.raises(agents.AgentError) as e:
+        agents.start({}, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12")
+    assert "exit 1" in str(e.value) and "boom" in str(e.value)
+    assert not any("--bg" in a for a in seen)
+
+
+def test_resume_with_a_good_stop_starts_the_session(tmp_path, monkeypatch):
+    _resume_run(monkeypatch, 0)
+    assert agents.start({}, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12") == "cd34"
