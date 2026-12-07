@@ -15,6 +15,8 @@ def server_url(env):
 def test_board_shows_task_in_new_column(page, server_url):
     page.goto(server_url)
     page.locator('[data-column="new"] .card', has_text="Visible idea").wait_for()
+    href = page.locator('link[rel="icon"]').get_attribute("href")
+    assert href.startswith("data:image/svg+xml")
 
 
 def test_column_scroll_survives_refresh(page, env):
