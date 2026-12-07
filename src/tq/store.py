@@ -7,6 +7,9 @@ from pathlib import Path
 STATES = ("proposed", "rejected", "new", "planning", "planned", "approving", "approved",
           "implementing", "in_review", "mergeable", "done", "cancelled", "failed")
 TERMINAL = {"rejected", "done", "cancelled", "failed"}
+DROPPED = {"cancelled", "rejected"}   # a child in these states is not part of the work any more
+DEAD = DROPPED | {"failed"}            # a blocker in these states never becomes done
+BLOCKER = "blocker "                   # prefix of the attention text of the dead-blocker sweep
 
 # SPEC §4. Every non-terminal state may also go to cancelled / failed.
 TRANSITIONS = {
@@ -113,6 +116,7 @@ MIGRATIONS = [
     "ALTER TABLE notes ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tasks ADD COLUMN refreshed_state TEXT;",
     "ALTER TABLE prs ADD COLUMN ci_rerun_at TEXT;",
+    "ALTER TABLE deps ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
 ]
 
 
@@ -254,17 +258,22 @@ LIFECYCLE = ("proposed", "new", "planning", "planned", "approving", "approved",
              "implementing", "in_review", "mergeable", "done")
 
 
-def update_epics(db, cfg=None):
-    """Epics sit outside the state machine: done if all children are done, cancelled if all are
-    cancelled, else the earliest lifecycle state among open children. Returns epics that became done."""
+def update_epics(db):
+    """Epics sit outside the state machine: cancelled if all children are dropped, else the earliest
+    open lifecycle state, else done if all kept children are done, else failed.
+    Returns epics that became done."""
     became_done = []
     for epic in db.execute("SELECT id, state FROM tasks WHERE kind='epic'").fetchall():
         kids = [r[0] for r in db.execute("SELECT state FROM tasks WHERE parent_id=?", (epic[0],))]
         if not kids:
             continue
-        live = [k for k in kids if k in LIFECYCLE]
-        state = ("cancelled" if all(k == "cancelled" for k in kids) else
-                 min(live, key=LIFECYCLE.index) if live else "cancelled")
+        live = [k for k in kids if k in LIFECYCLE and k != "done"]
+        if all(k in DROPPED for k in kids):
+            state = "cancelled"
+        elif live:
+            state = min(live, key=LIFECYCLE.index)
+        else:
+            state = "done" if all(k == "done" for k in kids if k not in DROPPED) else "failed"
         if state != epic[1]:
             update_task(db, epic[0], state=state)
             if state == "done":
@@ -274,7 +283,21 @@ def update_epics(db, cfg=None):
 
 def is_blocked(db, task_id):
     return db.execute("""SELECT 1 FROM deps d JOIN tasks b ON b.id=d.blocked_by_id
-                         WHERE d.task_id=? AND b.state!='done'""", (task_id,)).fetchone() is not None
+                         WHERE d.task_id=? AND d.dropped=0 AND b.state!='done'""", (task_id,)).fetchone() is not None
+
+
+def flag_dead_blockers(db):
+    """A dead blocker never becomes done: show it on the dependent unless it already shows something."""
+    marks = ",".join("?" * len(DEAD))
+    terminal = ",".join("?" * len(TERMINAL))
+    for dep in db.execute(f"""SELECT d.task_id, d.blocked_by_id, b.state FROM deps d
+                              JOIN tasks b ON b.id=d.blocked_by_id JOIN tasks t ON t.id=d.task_id
+                              WHERE d.dropped=0 AND b.state IN ({marks}) AND t.state NOT IN ({terminal})
+                              AND t.attention IS NULL ORDER BY d.rowid""", (*DEAD, *TERMINAL)).fetchall():
+        task = get_task(db, dep[0])
+        if task["attention"] is None:   # first dead blocker wins
+            update_task(db, dep[0], attention=f"{BLOCKER}{dep[2]}: task {dep[1]}; "
+                                              f"`tq unblock {dep[0]}` drops the dependency")
 
 
 def get_meta(db, key):

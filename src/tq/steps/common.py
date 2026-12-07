@@ -160,3 +160,9 @@ def guarded(db, cfg, kind, item_id, task_id, fn, *args):
         if task_id is not None:
             db.execute("UPDATE tasks SET error=NULL WHERE id=? AND error=?", (task_id, row[2]))
     return result
+
+
+def update_epics(db, cfg):
+    """Derive epic states and tell the tracker about epics that became done."""
+    for epic in store.update_epics(db):
+        emit(db, cfg, store.get_task(db, epic), "done")

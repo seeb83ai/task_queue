@@ -56,7 +56,7 @@ def test_approve_idea_creates_tickets_rows_and_deps(env, setup):
     assert cfg_t["state"] == "approved" and cfg_t["ext_ref"] == "file:migrate-config"
     assert "Move config." in cfg_t["plan_md"] and "Rate limiting." in cfg_t["plan_md"]
     assert (cfg_t["id"], "api") in prs and (docs_t["id"], "web") in prs
-    assert store.list_table(db, "deps") == [{"task_id": docs_t["id"], "blocked_by_id": cfg_t["id"]}]
+    assert store.list_table(db, "deps") == [{"task_id": docs_t["id"], "blocked_by_id": cfg_t["id"], "dropped": 0}]
     assert "parent: file:rate-limiting" in (env / "tickets" / "migrate-config.md").read_text()
 
 

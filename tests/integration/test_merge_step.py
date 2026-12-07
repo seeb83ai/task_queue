@@ -1,6 +1,6 @@
 import pytest
 
-from tq import git, store
+from tq import actions, git, store
 from tq.platforms.fake import Fake
 from tq.steps import merge, watch
 
@@ -112,7 +112,7 @@ def test_blocked_task_is_not_merged(setup):
     db, cfg, fake, task_with_pr = setup
     tid, _ = task_with_pr("Blocked")
     blocker = store.add_task(db, title="blocker", source="user", state="in_review")
-    db.execute("INSERT INTO deps VALUES (?, ?)", (tid, blocker))
+    db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (tid, blocker))
     merge.tick(db, cfg)
     assert "merge_requested" not in fake.prs()[0]
 
@@ -134,7 +134,7 @@ def test_dependents_are_rebased_after_blocker_is_done(setup, repo):
     db, cfg, fake, task_with_pr = setup
     blocker, _ = task_with_pr("Blocker")
     dependent, wt = task_with_pr("Dependent", key="dep", state="ready", task_state="in_review")
-    db.execute("INSERT INTO deps VALUES (?, ?)", (dependent, blocker))
+    db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (dependent, blocker))
     sh("checkout", "-q", "main", cwd=repo)
     (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "merged blocker", cwd=repo)
     sh("push", "-q", "origin", "main", cwd=repo)
@@ -244,9 +244,30 @@ def test_unknown_head_is_not_merged(setup):
 
 
 def test_cancelled_task_is_not_merged(setup):
-    from tq import actions
     db, cfg, fake, task_with_pr = setup
     tid, _ = task_with_pr("Cancel me")
     actions.act(db, cfg, tid, "cancel")
     merge.tick(db, cfg)
     assert "merge_requested" not in fake.prs()[0]
+
+
+def test_parent_completes_when_a_subtask_is_cancelled(setup):
+    db, cfg, fake, task_with_pr = setup
+    container = store.add_task(db, title="Container", source="user", state="approved")
+    parent, _ = task_with_pr("Parent with PR")
+    a, _ = task_with_pr("A", task_state="in_review", state="mergeable", parent=parent)
+    b = store.add_task(db, title="B", source="user", state="approved", parent_id=parent)
+    db.execute("UPDATE tasks SET parent_id=? WHERE id=?", (container, parent))
+    actions.cancel(db, b)
+    merge.tick(db, cfg)
+    assert [store.get_task(db, t)["state"] for t in (a, parent, container)] == ["done", "done", "done"]
+
+
+def test_container_with_only_cancelled_subtasks_is_cancelled(setup):
+    db, cfg, fake, task_with_pr = setup
+    container = store.add_task(db, title="Container", source="user", state="approved")
+    sub = store.add_task(db, title="Sub", source="user", state="approved", parent_id=container)
+    actions.cancel(db, sub)
+    merge.tick(db, cfg)
+    task = store.get_task(db, container)
+    assert (task["state"], task["error"]) == ("cancelled", "all subtasks cancelled")

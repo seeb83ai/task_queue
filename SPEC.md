@@ -65,7 +65,7 @@ CREATE TABLE tasks (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   UNIQUE (instance, ext_ref)
 );
-CREATE TABLE deps (task_id INTEGER NOT NULL REFERENCES tasks(id), blocked_by_id INTEGER NOT NULL REFERENCES tasks(id),
+CREATE TABLE deps (task_id INTEGER NOT NULL REFERENCES tasks(id), blocked_by_id INTEGER NOT NULL REFERENCES tasks(id), dropped INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (task_id, blocked_by_id));
 CREATE TABLE prs (
   id INTEGER PRIMARY KEY,
@@ -138,9 +138,9 @@ States: `proposed, rejected, new, planning, planned, approving, approved, implem
 | any non-terminal | `failed` | unrecoverable error (reason in `error`) |
 
 - `store.transition(task, to)` raises an error on any transition that is not in the table. This table is the unit test.
-- **blocked** is derived: there is a dep whose `blocked_by` task is not `done`. Implement does not claim a blocked task, and merge does not merge one.
+- **blocked** is derived: there is a dep (not `dropped`) whose `blocked_by` task is not `done`. Implement does not claim a blocked task, and merge does not merge one. When the blocker is `cancelled`, `rejected` or `failed`, merge sets an attention `blocker <state>: task <id>; ...` on the dependent. `tq unblock <id>` sets `dropped=1` on those deps (the row stays, so sync does not re-add it).
 - **attention** is set and cleared independently of `state`. While `attention` is set, no step claims the task.
-- **epic** state is derived: `done` if all children are done, `cancelled` if all are cancelled, otherwise the lowest child state in lifecycle order.
+- **epic** state is derived: `cancelled` if all children are `cancelled` or `rejected`; else the lowest open child state in lifecycle order; else `done` if all remaining children are done; else `failed`. Sync and merge both emit the tracker `done` event.
 - Tracker events are emitted on: `new` (import), `implementing` → `in_progress`, `in_review`, blocked flag set → `blocked`, `done`. If emit fails, the error goes into `tasks.error` and the transition still happens.
 
 ## 5. Plan file
@@ -187,7 +187,7 @@ tq add <text|ref|url> [--repo R] [--priority P] [--plan full|light|none] [--pare
                       [--proposed --source S]
 tq list [--state S] [--json]
 tq show <id> [--json]
-tq accept|reject|approve|retry|cancel <id>
+tq accept|reject|approve|retry|unblock|cancel <id>
 tq replan <id> [--reason TEXT]
 tq priority <id> <P0..P3>
 tq pause [<id>] | tq resume [<id>]        # without id: global
@@ -301,7 +301,7 @@ The `rate-limit` loop runs first in each daemon round, so resumes go before new 
 | GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only), usage, paused}` |
 | GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
 | POST | `/api/tasks` | `{input, repo?, priority?, plan_mode?}` → same as `tq add` |
-| POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, cancel, pause, resume; `priority` with `{priority}` |
+| POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, unblock, cancel, pause, resume; `priority` with `{priority}` |
 | POST | `/api/pause`, `/api/resume` | global |
 
 Errors: 400 with `{error}` for an invalid transition or validation error, 403 when a guard fails, 404 for an unknown id.

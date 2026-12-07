@@ -21,6 +21,7 @@ export function detailActions(task) {
   if (TERMINAL.includes(task.state)) return [];
   return [
     ...actionsFor(task),
+    ...((task.attention || "").startsWith("blocker ") ? ["unblock"] : []),
     ...(task.attention || task.error ? ["retry"] : []),
     task.paused ? "resume" : "pause",
     "cancel",

@@ -253,7 +253,7 @@ def test_no_commits_counts_as_failed_check(env, setup, fake_claude):
 def test_blocked_and_prless_tasks_are_not_claimed(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     blocker = store.add_task(db, title="blocker", source="user", state="new")
-    db.execute("INSERT INTO deps VALUES (?, ?)", (tid, blocker))
+    db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (tid, blocker))
     store.add_task(db, title="container", source="user", state="approved")   # no PRs
     fake_claude.behave("sleep 5")
     implement.tick(db, cfg)

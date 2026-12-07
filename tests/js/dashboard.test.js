@@ -59,6 +59,8 @@ test("detail actions depend on state, attention and pause", () => {
   assert.deepEqual(detailActions({ state: "planned", paused: 0 }), ["approve", "replan", "pause", "cancel"]);
   assert.deepEqual(detailActions({ state: "implementing", paused: 1, attention: "x" }), ["retry", "resume", "cancel"]);
   assert.deepEqual(detailActions({ state: "done", paused: 0 }), []);
+  assert.deepEqual(detailActions({ state: "approved", paused: 0, attention: "blocker cancelled: task 5; ..." }),
+    ["unblock", "retry", "pause", "cancel"]);
 });
 
 test("limits text", () => {
