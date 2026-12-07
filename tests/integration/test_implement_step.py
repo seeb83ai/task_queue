@@ -201,6 +201,45 @@ def test_checks_run_without_secrets_and_stdin(env, setup, fake_claude, monkeypat
     assert store.get_task(db, tid)["state"] == "in_review"
 
 
+LEAK_CHECK = ('! cat ~/.git-credentials ~/.config/gh/hosts.yml "$TQ_CFG_DIR/env" 2>/dev/null | grep -q secret '
+              '&& ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa secret && test -f ok.txt && touch written')
+
+
+@pytest.mark.parametrize("sandboxed", [True, False])
+def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sandboxed):
+    db, cfg, tid, fake = setup
+    home = env / "home"
+    (home / ".config/gh").mkdir(parents=True)
+    for f in (home / ".git-credentials", home / ".config/gh/hosts.yml", env / "env"):
+        f.write_text("secret")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TQ_CFG_DIR", str(env))
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    cfg["workflow"]["check_sandbox"] = sandboxed
+    cfg["repos"][0]["checks"] = [LEAK_CHECK]
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    # without the sandbox the check must fail: that proves the check detects the leak
+    assert (store.get_task(db, tid)["state"] == "in_review") == sandboxed
+    if sandboxed:
+        assert (home / ".git-credentials").read_text() == "secret"
+        assert (next((env / "wt").rglob("written"), None)) is not None
+
+
+def test_setsid_grandchild_does_not_hang_timeout(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    cfg["workflow"]["check_timeout"] = 1
+    cfg["repos"][0]["checks"] = ["setsid sleep 30 & sleep 30"]
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    t = time.monotonic()
+    implement.tick(db, cfg)
+    assert time.monotonic() - t < 10
+
+
 def test_no_commits_counts_as_failed_check(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     fake_claude.behave("tq done")

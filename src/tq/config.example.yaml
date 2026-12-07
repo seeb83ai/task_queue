@@ -77,6 +77,8 @@ workflow:
   plan_mode: light             # full (grill-me) | light (ask only when unclear) | none (ticket is the plan)
   auto_approve_plans: false    # can be set per repo too (`auto_approve_plans:` in the repo entry); the repo value wins
   check_timeout: 600           # step 3: seconds per check command; a timeout counts as a failed attempt
+  check_sandbox: true          # step 3: run checks in bwrap with credentials hidden; false only when tq runs isolated
+  check_hide: []               # step 3: extra paths hidden from checks (e.g. ~/.npmrc, /mnt/c/Users/you/.config)
   check_retries: 3             # step 3: local checks fail -> resume agent, then needs_user
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
   ci_none_grace_s: 600         # no CI (or GitHub startup_failure) on a new head after this -> note, one re-run of startup_failure, keeps polling
