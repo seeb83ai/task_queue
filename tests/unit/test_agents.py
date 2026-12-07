@@ -30,11 +30,11 @@ def test_resume_command_uses_the_full_session_id(monkeypatch):
 
 
 def test_env_strips_secrets_and_sets_tq_vars(monkeypatch):
-    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY", "HOME_DIR"):
+    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY", "DB_PASSWORD", "GITLAB_PAT", "GCP_CREDENTIALS", "HOME_DIR"):
         monkeypatch.setenv(k, "x")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "keep")
     env = agents.environment(CFG, run_id=5, db="/d.db", config="/c.yaml")
-    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY"):
+    for k in ("GL_CORP", "J1", "J_USER", "GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY", "DB_PASSWORD", "GITLAB_PAT", "GCP_CREDENTIALS"):
         assert k not in env
     assert env["HOME_DIR"] == "x" and env["ANTHROPIC_API_KEY"] == "keep"
     assert (env["TQ_RUN_ID"], env["TQ_DB"], env["TQ_CONFIG"]) == ("5", "/d.db", "/c.yaml")

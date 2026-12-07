@@ -7,6 +7,14 @@ from pathlib import Path
 import yaml
 
 EXAMPLE = files("tq") / "config.example.yaml"
+SECRET = re.compile(r".*_(TOKEN|SECRET|KEY|PASSWORD|PAT|CREDENTIALS)$")
+
+
+def clean_env(cfg, keep=()):
+    """os.environ without the instances' *_env variables and without secret-looking names (except prefixes in keep)."""
+    named = {v for inst in cfg.get("instances", {}).values() for k, v in inst.items() if k.endswith("_env")}
+    return {k: v for k, v in os.environ.items()
+            if k not in named and (k.startswith(tuple(keep)) or not SECRET.match(k))}
 
 
 def path():

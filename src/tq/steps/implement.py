@@ -1,5 +1,8 @@
 """Step 3: one agent per approved task, then a deterministic check gate, push and draft PRs."""
+import contextlib
+import os
 import re
+import signal
 import subprocess
 
 from tq import agents, config, git, platforms, store
@@ -55,15 +58,25 @@ def start(db, cfg, task, run_id):
 def run_checks(cfg, task, prs):
     """Returns None if green, else the failure text (shortened)."""
     repos = config.repos(cfg)
+    timeout = cfg.get("workflow", {}).get("check_timeout", 600)
+    env = config.clean_env(cfg)
     for repo_name, path in worktrees(cfg, task, prs)[1].items():
         base = f"origin/{repos[repo_name].get('default_branch', 'main')}"
         if git.commits_ahead(path, base) == 0:
             return f"{repo_name}: no commits on the branch; commit your work"
         for cmd in repos[repo_name].get("checks", []):
-            p = subprocess.run(cmd, shell=True, cwd=path, capture_output=True, text=True)
+            p = subprocess.Popen(cmd, shell=True, cwd=path, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            try:
+                out, _ = p.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):   # group may already be gone
+                    os.killpg(p.pid, signal.SIGKILL)
+                out, _ = p.communicate()   # ponytail: hangs if a grandchild left the group via setsid; add a timeout then
+                tail = "\n".join(out.splitlines()[-TAIL:])
+                return f"{repo_name}: `{cmd}` timed out after {timeout}s:\n{tail}"
             if p.returncode:
-                out = (p.stdout + p.stderr).splitlines()[-TAIL:]
-                return f"{repo_name}: `{cmd}` failed (exit {p.returncode}):\n" + "\n".join(out)
+                return f"{repo_name}: `{cmd}` failed (exit {p.returncode}):\n" + "\n".join(out.splitlines()[-TAIL:])
     return None
 
 

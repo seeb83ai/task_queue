@@ -1,3 +1,5 @@
+import time
+
 import pytest
 import yaml
 
@@ -141,6 +143,36 @@ def test_red_checks_resume_stores_new_session_and_stops_old(env, setup, fake_cla
     implement.tick(db, cfg)
     assert not (store.get_task(db, tid)["attention"] or "").startswith(WAITING)
     assert db.execute("SELECT result FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running"
+
+
+def test_hanging_check_times_out_and_tick_continues(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    cfg["workflow"]["check_timeout"] = 1
+    cfg["repos"][0]["checks"] = ["sleep 30; true"]   # `; true` keeps sh alive: only a group kill ends sleep
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    t = time.monotonic()
+    implement.tick(db, cfg)
+    assert time.monotonic() - t < 10
+    resume = next(c for c in fake_claude.calls() if "--resume" in c["argv"])
+    assert "timed out" in resume["argv"][-1]
+    run = db.execute("SELECT attempts FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert run["attempts"] == 1
+    assert store.get_task(db, tid)["state"] == "implementing"
+
+
+def test_checks_run_without_secrets_and_stdin(env, setup, fake_claude, monkeypatch):
+    db, cfg, tid, fake = setup
+    for k in ("GITHUB_TOKEN", "DB_PASSWORD", "GITLAB_PAT", "GCP_CREDENTIALS", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(k, "x")
+    monkeypatch.setenv("TQ_TEST_PLAIN", "1")
+    cfg["repos"][0]["checks"] = ["! env | grep -qE '_(TOKEN|PASSWORD|PAT|CREDENTIALS|KEY)=' && test \"$TQ_TEST_PLAIN\" = 1"]
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "in_review"
 
 
 def test_no_commits_counts_as_failed_check(env, setup, fake_claude):

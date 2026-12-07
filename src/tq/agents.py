@@ -1,11 +1,11 @@
 """The only module that knows the `claude` CLI. Formats: SPEC.md, "Claude Code CLI facts"."""
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
 
-SECRET = re.compile(r".*_(TOKEN|SECRET|KEY)$")
+from tq.config import clean_env
+
 KEEP = ("ANTHROPIC_", "CLAUDE_")
 MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
@@ -33,10 +33,7 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None):
 def environment(cfg, *, run_id, db, config):
     # Cleans only the launcher process: `claude --bg` sessions get the background service's environment
     # (SPEC.md, "Environment of background sessions").
-    named = {v for inst in cfg.get("instances", {}).values() for k, v in inst.items() if k.endswith("_env")}
-    env = {k: v for k, v in os.environ.items()
-           if k not in named and (k.startswith(KEEP) or not SECRET.match(k))}
-    return env | {"TQ_RUN_ID": str(run_id), "TQ_DB": str(db), "TQ_CONFIG": str(config)}
+    return clean_env(cfg, keep=KEEP) | {"TQ_RUN_ID": str(run_id), "TQ_DB": str(db), "TQ_CONFIG": str(config)}
 
 
 def parse_id(output):
