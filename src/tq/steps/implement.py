@@ -124,12 +124,19 @@ def finish(db, cfg, run):
         agents.stop(run["session_id"])
         return
     store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
+    resume(db, cfg, run, f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+
+
+def resume(db, cfg, run, message):
+    """Resume the implement session with a message; stores and returns the new session id."""
+    task = store.get_task(db, run["task_id"])
     model, effort = config.model(cfg, "implement")
-    sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, prs)[0]), run_id=run["id"], db=db_file(db),
-                 config=config.path(), name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model,
-                 effort=effort, resume=run["session_id"],
-                 prompt=f"The checks failed. Fix the problem, commit, and run `tq done` again.\n\n{failure}")
+    sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, task_prs(db, task["id"]))[0]),
+                       run_id=run["id"], db=db_file(db), config=config.path(),
+                       name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
+                       resume=run["session_id"], prompt=message)
     store.update_run(db, run["id"], session_id=sid)
+    return sid
 
 
 blocked = store.is_blocked

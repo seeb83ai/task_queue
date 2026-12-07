@@ -195,7 +195,7 @@ def start_pr_run(db, task_id, pr_id, role):
     """Atomically create a run for a PR unless one is already running for it. Returns run id or None."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result='running'", (pr_id,)).fetchone():
+        if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result IN ('running','rate_limited')", (pr_id,)).fetchone():
             db.execute("ROLLBACK")
             return None
         run_id = db.execute("INSERT INTO runs (task_id, pr_id, role, started_at) VALUES (?,?,?,?)",

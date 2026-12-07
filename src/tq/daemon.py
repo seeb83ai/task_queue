@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tq import store
-from tq.steps import implement, merge, plan, sync, watch
+from tq.steps import common, implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
 # ponytail: only the single-threaded daemon creates runs and a start never takes this long;
@@ -18,7 +18,7 @@ STALE_START = timedelta(minutes=10)
 def steps(cfg):
     poll = cfg.get("service", {}).get("poll_interval_s", 60)
     # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
-    return [("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
+    return [("rate-limit", resume_rate_limited, 5), ("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
             ("watch", watch.tick, poll), ("merge", merge.tick, 5),
             ("sweep", lambda db, cfg: recover(db, STALE_START), 60)]
 
@@ -32,6 +32,30 @@ def run_due(db, cfg, step_list, last, now):
             fn(db, cfg)
         except Exception:  # one failing step must not stop the others
             log.error("step %s failed:\n%s", name, traceback.format_exc())
+
+
+RATE_LIMIT_RESUME = "You stopped at a rate limit. Continue where you stopped; run tq done when you are finished."
+
+
+def resume(db, cfg, run):
+    fn = {"plan": plan.resume, "implement": implement.resume}.get(run["role"], watch.resume_fix)
+    # running first: a fast agent's `tq done` must find a running run
+    store.update_run(db, run["id"], result="running", ended_at=None)
+    try:
+        fn(db, cfg, run, RATE_LIMIT_RESUME)
+    except Exception:
+        store.update_run(db, run["id"], result="rate_limited")
+        raise
+
+
+def resume_rate_limited(db, cfg):
+    """Resume rate-limited runs, oldest first, once starts are allowed again. Goes before any new claim."""
+    for run in db.execute(f"""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
+                              WHERE r.result='rate_limited' AND t.state NOT IN {tuple(store.TERMINAL)}
+                              AND t.paused=0 AND t.attention IS NULL ORDER BY r.id""").fetchall():
+        if common.start_blocker(db, cfg):
+            return
+        common.guarded(db, cfg, "resume", run["id"], run["task_id"], resume, db, cfg, dict(run))
 
 
 RESUME_STATE = {"plan": ("planning", "new"), "implement": ("implementing", "approved")}
