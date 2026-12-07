@@ -20,7 +20,7 @@ def setup(env, cfg, repo):
     tid = store.add_task(db, title="Fix", source="user", state="in_review", plan_md="---\nprs: []\n---\n## Spec\nS\n## PR api\nP\n")
     wt = git.worktree(repo, env / "wt" / BRANCH / "api", ref="origin/main", branch=BRANCH)
     sh("commit", "--allow-empty", "-qm", "work", cwd=wt)
-    git.push(repo, wt, BRANCH)
+    git.push(repo, wt, BRANCH, secrets=[])
     fake = Fake("fake", cfg["instances"]["fake"])
     number, url = fake.open_pr("acme/api", BRANCH, "main", "Fix", "Closes x", draft=True)
     pr = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, ?, ?, 'draft')",

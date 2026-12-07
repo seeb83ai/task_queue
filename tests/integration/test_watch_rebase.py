@@ -21,7 +21,7 @@ def setup(env, cfg, repo):
     (wt / "file.txt").write_text("branch\n")
     sh("add", ".", cwd=wt)
     sh("commit", "-qm", "branch change", cwd=wt)
-    sha = git.push(repo, wt, BRANCH)
+    sha = git.push(repo, wt, BRANCH, secrets=[])
     fake = Fake("fake", cfg["instances"]["fake"])
     fake.open_pr("acme/api", BRANCH, "main", "Rebase me", "", draft=False)
     db.execute("""INSERT INTO prs (task_id, key, repo, branch, number, url, state, pushed_sha)

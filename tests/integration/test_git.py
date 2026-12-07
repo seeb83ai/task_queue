@@ -43,9 +43,9 @@ def _stale_branch(repo, tmp_path):
 def test_push_replaces_stale_remote_branch(repo, tmp_path):
     wt = _stale_branch(repo, tmp_path)
     with pytest.raises(git.GitError):
-        git.push(repo, wt, "tq/x")                       # plain push: non-fast-forward
+        git.push(repo, wt, "tq/x", secrets=[])                       # plain push: non-fast-forward
     old = sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0]
-    assert git.push(repo, wt, "tq/x", lease=old) == sh("rev-parse", "HEAD", cwd=wt)
+    assert git.push(repo, wt, "tq/x", secrets=[], lease=old) == sh("rev-parse", "HEAD", cwd=wt)
     assert sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0] == sh("rev-parse", "HEAD", cwd=wt)
 
 
@@ -60,14 +60,14 @@ def test_push_lease_rejects_remote_moved_after_fetch(repo, tmp_path):
     sh("push", "-q", "origin", "tq/x", cwd=other)
     theirs = sh("rev-parse", "HEAD", cwd=other)
     with pytest.raises(git.GitError):
-        git.push(repo, wt, "tq/x", lease=old)
+        git.push(repo, wt, "tq/x", secrets=[], lease=old)
     assert sh("ls-remote", "origin", "tq/x", cwd=repo).split()[0] == theirs
 
 
 def test_push_new_branch(repo, tmp_path):
     wt = git.worktree(repo, tmp_path / "wt" / "n", ref="origin/main", branch="tq/n")
     sh("commit", "--allow-empty", "-qm", "n", cwd=wt)
-    git.push(repo, wt, "tq/n")
+    git.push(repo, wt, "tq/n", secrets=[])
     assert sh("ls-remote", "origin", "tq/n", cwd=repo).split()[0] == sh("rev-parse", "HEAD", cwd=wt)
 
 
@@ -79,7 +79,7 @@ def test_push_lease_rejects_branch_that_appeared_without_tracking_ref(repo, tmp_
     sh("push", "-q", "origin", "tq/o:tq/n", cwd=other)                  # branch exists remotely, diverged
     sh("update-ref", "-d", "refs/remotes/origin/tq/n", cwd=repo)  # no-op if absent
     with pytest.raises(git.GitError):
-        git.push(repo, wt, "tq/n", lease=sh("rev-parse", "origin/main", cwd=repo))
+        git.push(repo, wt, "tq/n", secrets=[], lease=sh("rev-parse", "origin/main", cwd=repo))
 
 
 def _plant_hook(repo, tmp_path, name):
@@ -94,7 +94,7 @@ def test_daemon_git_skips_planted_hooks(repo, tmp_path, hook):
     wt = git.worktree(repo, tmp_path / "wt" / "h", ref="origin/main", branch="h")
     if hook == "pre-push":
         (wt / "h.txt").write_text("h\n"); sh("add", ".", cwd=wt); sh("commit", "-qm", "h", cwd=wt)
-        git.push(repo, wt, "h")
+        git.push(repo, wt, "h", secrets=[])
         assert sh("ls-remote", "origin", "h", cwd=repo)
     elif hook == "pre-rebase":
         (wt / "h.txt").write_text("h\n"); sh("add", ".", cwd=wt); sh("commit", "-qm", "h", cwd=wt)
@@ -124,7 +124,7 @@ def test_fetch_and_push_refuse_repo_level_credential_config(repo, tmp_path, setu
     wt = git.worktree(repo, tmp_path / "wt" / "c", ref="origin/main", branch="c")
     setup(repo, wt)
     with pytest.raises(git.GitError, match=key):
-        git.push(repo, wt, "c")
+        git.push(repo, wt, "c", secrets=[])
 
 
 def test_global_credential_config_is_allowed(repo, tmp_path, monkeypatch):
@@ -134,5 +134,36 @@ def test_global_credential_config_is_allowed(repo, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     wt = git.worktree(repo, tmp_path / "wt" / "g", ref="origin/main", branch="g")
-    git.push(repo, wt, "g")
+    git.push(repo, wt, "g", secrets=[])
     assert sh("ls-remote", "origin", "g", cwd=repo)
+
+
+def _commit(wt, text, msg="c"):
+    (wt / "f.txt").write_text(text); sh("add", ".", cwd=wt); sh("commit", "-qm", msg, cwd=wt)
+
+
+def test_push_blocks_secret_value(repo, tmp_path):
+    wt = git.worktree(repo, tmp_path / "wt" / "s", ref="origin/main", branch="tq/s")
+    _commit(wt, "token=hunter2hunter2\n")
+    with pytest.raises(git.SecretFound) as e:
+        git.push(repo, wt, "tq/s", secrets=[("GITHUB_TOKEN", "hunter2hunter2")])
+    assert "GITHUB_TOKEN" in str(e.value) and sh("rev-parse", "HEAD", cwd=wt)[:12] in str(e.value)
+    assert "hunter2" not in str(e.value)
+    assert sh("ls-remote", "origin", "tq/s", cwd=repo) == ""
+
+
+def test_push_blocks_pattern_in_commit_message(repo, tmp_path):
+    wt = git.worktree(repo, tmp_path / "wt" / "p", ref="origin/main", branch="tq/p")
+    _commit(wt, "x\n", msg="ghp_" + "a" * 36)
+    with pytest.raises(git.SecretFound, match="GitHub token"):
+        git.push(repo, wt, "tq/p", secrets=[])
+
+
+def test_push_allows_removing_a_pushed_secret(repo, tmp_path):
+    (repo / "f.txt").write_text("token=hunter2hunter2\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "leak", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+    wt = git.worktree(repo, tmp_path / "wt" / "r", ref="origin/main", branch="tq/r")
+    _commit(wt, "clean\n")
+    git.push(repo, wt, "tq/r", secrets=[("T", "hunter2hunter2")])
+    assert sh("ls-remote", "origin", "tq/r", cwd=repo)
+

@@ -22,7 +22,7 @@ def setup(env, cfg, repo):
         branch = f"tq/{key}-{tid}"
         wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
         sh("commit", "--allow-empty", "-qm", title, cwd=wt)
-        git.push(repo, wt, branch)
+        git.push(repo, wt, branch, secrets=[])
         number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=False)
         sha = sh("rev-parse", "HEAD", cwd=wt)
         fake.set_pr(number, ci="green", approvals=1, sha=sha)
@@ -85,7 +85,7 @@ def test_native_merge_is_requested_again_after_push(setup, repo):
     assert store.list_table(db, "prs")[0]["merge_requested_at"]
     sh("commit", "--allow-empty", "-qm", "human push", cwd=wt)      # a real push: origin moves past head_sha
     new = sh("rev-parse", "HEAD", cwd=wt)
-    git.push(repo, wt, store.list_table(db, "prs")[0]["branch"])
+    git.push(repo, wt, store.list_table(db, "prs")[0]["branch"], secrets=[])
     fake.set_pr(1, sha=new, merge_requested=None)             # push: platform cancels auto-merge
     watch.tick(db, cfg)
     row = store.list_table(db, "prs")[0]

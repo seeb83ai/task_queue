@@ -95,7 +95,7 @@ def finish_fix(db, cfg, run):
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
         return
     try:
-        sha = git.push(repo["path"], wt, pr["branch"], lease=pr["pushed_sha"] if run["role"] == "fix_rebase" else None)
+        sha = git.push(repo["path"], wt, pr["branch"], secrets=config.secret_values(cfg), lease=pr["pushed_sha"] if run["role"] == "fix_rebase" else None)
     except git.GitError as e:
         store.update_run(db, run["id"], result="failed")
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
@@ -242,7 +242,7 @@ def rebase(db, cfg, pr, repo, max_rounds):
     conflicts = git.rebase(repo["path"], wt, f"origin/{repo.get('default_branch', 'main')}")
     if not conflicts:
         try:
-            sha = git.push(repo["path"], wt, pr["branch"], lease=lease)
+            sha = git.push(repo["path"], wt, pr["branch"], secrets=config.secret_values(cfg), lease=lease)
         except git.GitError as e:
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
             return

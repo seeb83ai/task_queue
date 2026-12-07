@@ -41,7 +41,7 @@ def prs(env, cfg, repo):
         branch = f"tq/t{tid}"
         wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
         sh("commit", "--allow-empty", "-qm", title, cwd=wt)
-        git.push(repo, wt, branch)
+        git.push(repo, wt, branch, secrets=[])
         number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=True)
         fake.set_pr(number, ci="green")
         pid = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', ?, ?, ?, 'draft')",
@@ -182,7 +182,7 @@ def merges(env, cfg, repo):
         branch = f"tq/m{tid}"
         wt = git.worktree(repo, env / "wt" / branch / "api", ref="origin/main", branch=branch)
         sh("commit", "--allow-empty", "-qm", title, cwd=wt)
-        sha = git.push(repo, wt, branch)
+        sha = git.push(repo, wt, branch, secrets=[])
         number, url = fake.open_pr("acme/api", branch, "main", title, "", draft=False)
         fake.set_pr(number, ci="green", approvals=1, sha=sha)
         db.execute("""INSERT INTO prs (task_id, key, repo, branch, number, url, state, head_sha)

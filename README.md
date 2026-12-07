@@ -62,7 +62,7 @@ Enforced by tq:
 - A config whose `sandbox.network.allowedDomains` covers an instance host (`api.github.com`, `github.com`,
   `*.github.com`, `*`, your GitLab or Jira host) does not load. The error names each entry.
 - The default allowlist has only read-only git, `git add`/`commit` and `tq`.
-- The service pushes. `git push` and the git-config bypasses (`git -c`, `--git-dir`, `git config`,
+- The service pushes, and first scans the new commits for secrets (env values and token patterns); on a match it does not push and the task needs you. `git push` and the git-config bypasses (`git -c`, `--git-dir`, `git config`,
   `git rebase --exec`) are on the denylist.
 - The service runs git with repo hooks, fsmonitor and `ext::` remotes off, ignores the system gitconfig,
   and refuses to fetch or push when repo-level config sets an SSH command, askpass, git proxy,

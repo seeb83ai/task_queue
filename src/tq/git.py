@@ -1,5 +1,6 @@
 """Local git: worktrees, push, rebase. Operations on the shared .git are serialized per repo."""
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -12,6 +13,22 @@ _locks = defaultdict(threading.Lock)
 
 class GitError(RuntimeError):
     pass
+
+
+class SecretFound(GitError):
+    pass
+
+
+PATTERNS = {name: re.compile(rx) for name, rx in {
+    "GitHub token": r"gh[pousr]_[A-Za-z0-9]{36}",
+    "GitHub PAT": r"github_pat_[A-Za-z0-9_]{82}",
+    "GitLab token": r"glpat-[A-Za-z0-9_-]{20}",
+    "Atlassian token": r"ATATT[A-Za-z0-9_=-]{50,}",
+    "AWS key": r"AKIA[0-9A-Z]{16}",
+    "Anthropic key": r"sk-ant-[A-Za-z0-9_-]{20,}",
+    "Slack token": r"xox[abprs]-[A-Za-z0-9-]{10,}",
+    "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+}.items()}
 
 
 # Repo-level config is shared with agents. Keys that run code with the user's credentials are refused.
@@ -76,10 +93,29 @@ def remove(repo, path):
             _remove(Path(repo), Path(path))
 
 
-def push(repo, path, branch, *, lease=None):
+def scan(path, branch, secrets):
+    """Raise SecretFound if a commit not yet on origin adds a secret value or token pattern. Never puts the value in the message."""
+    # ponytail: binary diffs are not scanned.
+    out = run("log", "-p", "--no-color", "HEAD", "--not", "--remotes=origin", cwd=path)
+    sha = ""
+    for line in out.splitlines():
+        if line.startswith("commit "):
+            sha = line[7:19]
+        if line.startswith("-"):
+            continue
+        what = next((f"{n} value" for n, v in secrets if v in line), None) \
+            or next((n for n, rx in PATTERNS.items() if rx.search(line)), None)
+        if what:
+            raise SecretFound(f"possible secret in unpushed commits ({what} in commit {sha}); not pushed. "
+                              f"Remove it from the history in {path}; if it is a false positive, push yourself: "
+                              f"git -C {path} push -u origin {branch}. Then tq retry")
+
+
+def push(repo, path, branch, *, secrets, lease=None):
     """Push a tq branch and return the pushed head SHA. With lease (the SHA tq last pushed),
     force-push with --force-with-lease=<branch>:<lease>, so commits someone else pushed are never dropped."""
     with _locks[str(Path(repo))]:
+        scan(path, branch, secrets)
         run("push", "-q", *([f"--force-with-lease={branch}:{lease}"] if lease else []), "-u", "origin", branch, cwd=path)
     return head(path)
 
