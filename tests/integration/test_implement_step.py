@@ -1,6 +1,8 @@
 import pytest
+import yaml
 
 from tq import actions, store
+from tq.platforms import PlatformError
 from tq.platforms.fake import Fake
 from tq.steps import implement
 
@@ -96,3 +98,56 @@ def test_blocked_and_prless_tasks_are_not_claimed(env, setup, fake_claude):
     fake_claude.behave("sleep 5")
     implement.tick(db, cfg)
     assert store.running_runs(db) == []
+
+
+def _second_repo(env, cfg):
+    origin, clone = env / "web-origin.git", env / "web"
+    sh("init", "-q", "--bare", "-b", "main", str(origin))
+    sh("clone", "-q", str(origin), str(clone))
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        sh("config", k, v, cwd=clone)
+    (clone / "README.md").write_text("hello\n")
+    sh("add", ".", cwd=clone)
+    sh("commit", "-qm", "init", cwd=clone)
+    sh("push", "-q", "origin", "main", cwd=clone)
+    cfg["repos"].append({"name": "web", "path": str(clone), "default_branch": "main", "instance": "fake",
+                         "project": "acme/web", "checks": ["test -f ok.txt"]})
+    (env / "config.yaml").write_text(yaml.safe_dump(cfg))
+
+
+def test_second_pr_fails_once_first_pr_opened_once(env, setup, fake_claude, monkeypatch):
+    db, cfg, tid, fake = setup
+    _second_repo(env, cfg)
+    two = PLAN.replace("{key: api, repo: api}", "{key: api, repo: api}\n  - {key: web, repo: web}") + "## PR web\nWeb.\n"
+    db.execute("UPDATE tasks SET plan_md=? WHERE id=?", (two, tid))
+    actions.add_prs(db, tid, [{"key": "web", "repo": "web"}])
+    fake_claude.behave('for r in api web; do (cd $r && echo ok > ok.txt && git add ok.txt && git commit -qm ok); done; tq done')
+    implement.tick(db, cfg)
+    other = store.add_task(db, title="Other task", source="user", state="planned", plan_md=PLAN)
+    actions.act(db, cfg, other, "approve")
+
+    real, calls = Fake.open_pr, []
+
+    def flaky(self, project, *a, **kw):
+        if project == "acme/web" and not calls:
+            calls.append(1)
+            raise PlatformError("boom")
+        return real(self, project, *a, **kw)
+    monkeypatch.setattr(Fake, "open_pr", flaky)
+
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+    task = store.get_task(db, tid)
+    assert task["state"] == "implementing" and task["attention"].startswith("push/PR failed:")
+    assert [p["project"] for p in fake.prs()] == ["acme/api"]
+    assert store.get_task(db, other)["state"] == "implementing"
+
+    implement.tick(db, cfg)
+    assert [p["project"] for p in fake.prs()] == ["acme/api"]            # no endless retry
+
+    actions.act(db, cfg, tid, "retry")
+    implement.tick(db, cfg)
+    assert store.get_task(db, tid)["state"] == "in_review"
+    branch = task["branch"] if "branch" in task.keys() else "tq/add-ok-file-add-ok-file"
+    mine = [p["project"] for p in fake.prs() if p["branch"] == branch]
+    assert sorted(mine) == ["acme/api", "acme/web"]

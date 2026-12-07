@@ -50,9 +50,14 @@ def remove(repo, path):
 
 
 def push(repo, path, branch, *, force=False):
-    """Push a tq branch. force uses --force-with-lease (only ever on our own tq/ branches)."""
+    """Push a tq branch. force leases on tq's last-fetched SHA of the remote branch (empty: it must not exist)."""
     with _locks[str(Path(repo))]:
-        run("push", "-q", *(["--force-with-lease"] if force else []), "-u", "origin", branch, cwd=path)
+        lease = []
+        if force:
+            p = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}"],
+                               cwd=path, capture_output=True, text=True)
+            lease = [f"--force-with-lease=refs/heads/{branch}:{p.stdout.strip() if p.returncode == 0 else ''}"]
+        run("push", "-q", *lease, "-u", "origin", branch, cwd=path)
 
 
 def commits_ahead(path, base):
