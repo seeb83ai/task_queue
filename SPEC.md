@@ -296,7 +296,7 @@ The `rate-limit` loop runs first in each daemon round, so resumes go before new 
 |---|---|---|
 | GET | `/` | `index.html` with the token |
 | GET | `/dashboard.js` | static |
-| GET | `/api/state` | `{tasks, prs, runs (running), limits: {step: [used, max]}, usage, paused}` |
+| GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only), usage, paused}` |
 | GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
 | POST | `/api/tasks` | `{input, repo?, priority?, plan_mode?}` → same as `tq add` |
 | POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, cancel, pause, resume; `priority` with `{priority}` |
@@ -307,7 +307,7 @@ Errors: 400 with `{error}` for an invalid transition or validation error, 403 wh
 ## 11. Dashboard
 
 - `dashboard.js` exports pure functions (`columns(state)`, `badges(task)`, `limitsText(state)`, `attachCommand(run)`, `filter(tasks, query)`) plus one `init()` that wires the DOM. `index.html` is markup plus CSS only. The page polls `/api/state` every 3 s.
-- Views: board (columns = states; badges blocked / needs_user / failed / paused), agents, PRs, task detail (plan rendered as text, deps as a list, runs, notes), header (limits, usage, global pause).
+- Views: board (columns = states; badges blocked / needs_user / failed / paused), agents (also rate-limited runs, with `rate_limited_until`), PRs, task detail (plan rendered as text, deps as a list, runs, notes), header (limits, usage, global pause).
 - Actions as listed in §10. Input field on top.
 
 ## 12. Tests (definition of done for every issue)
