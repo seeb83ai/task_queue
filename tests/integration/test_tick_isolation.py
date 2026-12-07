@@ -250,6 +250,8 @@ def test_implement_failing_session_status_does_not_stop_other_runs(env, cfg, fak
         store.transition(db, t, "implementing")
         runs.append(db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', ?, 'x', 'running')",
                                (t, f"s{t}")).lastrowid)
+    fake_claude.add("other")                                     # a non-empty list; the sessions are not in it
+    store.update_run(db, runs[1], misses=4)                      # the 5th miss fails the run
     fail_on(monkeypatch, agents, "status", lambda sid, sessions: sid == f"s{t1}")
     implement.tick(db, cfg)
     result = {r["id"]: r["result"] for r in store.list_table(db, "runs")}
