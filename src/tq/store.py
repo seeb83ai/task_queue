@@ -95,6 +95,13 @@ MIGRATIONS = [
     """,
     "ALTER TABLE prs ADD COLUMN merge_requested_at TEXT;",
     "ALTER TABLE runs ADD COLUMN model TEXT;",
+    """
+    CREATE TABLE failures (
+      kind TEXT NOT NULL, item_id TEXT NOT NULL, task_id INTEGER REFERENCES tasks(id),
+      count INTEGER NOT NULL, next_at TEXT NOT NULL, error TEXT NOT NULL,
+      PRIMARY KEY (kind, item_id)
+    );
+    """,
 ]
 
 

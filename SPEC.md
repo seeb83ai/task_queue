@@ -92,6 +92,11 @@ CREATE TABLE notes (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES 
   run_id INTEGER REFERENCES runs(id), text TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE posted_comments (instance TEXT NOT NULL, comment_id TEXT NOT NULL, PRIMARY KEY (instance, comment_id));
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- schema_version, global pause, rate-limit pause until
+CREATE TABLE failures (                  -- one failing item of a tick (common.guarded): backoff, then needs_user
+  kind TEXT NOT NULL, item_id TEXT NOT NULL, task_id INTEGER REFERENCES tasks(id),
+  count INTEGER NOT NULL, next_at TEXT NOT NULL, error TEXT NOT NULL,
+  PRIMARY KEY (kind, item_id)
+);
 ```
 
 Rules:

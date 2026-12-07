@@ -247,6 +247,7 @@ def retry(db, task_id):
     """Clear what stops the steps from picking the task up again."""
     store.update_task(db, task_id, attention=None, error=None)
     db.execute("UPDATE prs SET fix_rounds=0 WHERE task_id=?", (task_id,))
+    db.execute("DELETE FROM failures WHERE task_id=?", (task_id,))
 
 
 INBOX = {"accept": "new", "reject": "rejected"}
