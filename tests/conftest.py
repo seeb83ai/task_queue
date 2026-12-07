@@ -66,6 +66,7 @@ def fake_claude(env, monkeypatch):
     """Put the fake claude and the venv's tq first on PATH; returns a helper object."""
     home = env / "fake-claude"
     monkeypatch.setenv("FAKE_CLAUDE_HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env / "claude-config"))
     monkeypatch.setenv("PATH", f"{BIN}:{Path(sys.executable).parent}:" + __import__("os").environ["PATH"])
 
     class Fake:

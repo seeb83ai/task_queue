@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from tq import git, store
@@ -161,6 +162,38 @@ def test_fix_resumes_implement_session_when_free(setup, fake_claude):
     watch.tick(db, cfg)
     call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
     assert call["argv"][call["argv"].index("--resume") + 1] == "impl0001-0000-4000-8000-000000000000"
+
+
+def _transcript(tmp_path, monkeypatch, tokens):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    d = tmp_path / "projects" / "x"
+    d.mkdir(parents=True)
+    line = {"type": "assistant", "message": {"usage": {"input_tokens": tokens}}}
+    (d / "impl0001-0000-4000-8000-000000000000.jsonl").write_text(json.dumps(line) + "\n")
+
+
+def test_fix_starts_fresh_when_the_session_context_is_too_big(setup, fake_claude, tmp_path, monkeypatch):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    fake_claude.add("impl0001")
+    _transcript(tmp_path, monkeypatch, 100_001)
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
+    assert "--resume" not in call["argv"]
+    assert "boom" in call["argv"][-1]
+
+
+def test_fix_resumes_a_session_at_the_limit(setup, fake_claude, tmp_path, monkeypatch):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    fake_claude.add("impl0001")
+    _transcript(tmp_path, monkeypatch, 100_000)
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert _resumed(fake_claude) == "impl0001-0000-4000-8000-000000000000"
 
 
 def _two_sessions(db, tid, pr, fake_claude, listed):

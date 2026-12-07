@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from tq import agents
@@ -197,3 +198,29 @@ def test_list_sessions_no_answer_raises(monkeypatch, code, out):
                         lambda *a, **k: type("P", (), {"stdout": out, "stderr": "boom", "returncode": code}))
     with pytest.raises(agents.AgentError):
         agents.list_sessions()
+
+
+def _transcript(tmp_path, lines):
+    d = tmp_path / "projects" / "x"
+    d.mkdir(parents=True)
+    (d / "sid1.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def _asst(n, side=False):
+    u = {"input_tokens": n, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 1}
+    return json.dumps({"type": "assistant", "isSidechain": side, "message": {"usage": u}})
+
+
+def test_context_tokens_sums_the_last_main_chain_assistant_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(agents, "full_id", lambda s: "sid1")
+    _transcript(tmp_path, [_asst(1), _asst(2), _asst(999, side=True), "{broken", json.dumps({"type": "user"})])
+    assert agents.context_tokens("ab12") == 13
+
+
+def test_context_tokens_unknown_without_transcript_or_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(agents, "full_id", lambda s: "sid1")
+    assert agents.context_tokens("ab12") is None
+    _transcript(tmp_path, [json.dumps({"type": "assistant", "message": {}})])
+    assert agents.context_tokens("ab12") is None
