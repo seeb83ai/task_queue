@@ -5,7 +5,7 @@ from datetime import datetime
 
 from tq import actions, agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch, watch_runs
+from tq.steps.common import log, db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch, watch_runs
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -27,7 +27,9 @@ def section(task, key):
 
 
 def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
-    """One fix agent per PR. Resumes the task's newest implement or fix session when no other run of the task uses it."""
+    """One fix agent per PR. Resumes the task's newest implement or fix session when no other run of the task uses it
+    and its context is at most `agents.resume_max_tokens`; a bigger one starts fresh (the prompt has plan section and notes).
+    An unknown context size resumes."""
     if not may_start(db, cfg) or over_task_cap(db, cfg, pr["task_id"]):
         return
     task = store.get_task(db, pr["task_id"])
@@ -42,6 +44,13 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
             f"SELECT session_id FROM runs WHERE task_id=? AND id!=? AND session_id IS NOT NULL "
             f"AND role IN ({','.join('?' * len(roles))}) ORDER BY id DESC", (task["id"], run_id, *roles))]
         resume = next((c for c in cands if agents.exists(c)), None)   # [] is a valid answer here: all removed
+        limit = cfg.get("agents", {}).get("resume_max_tokens", 100_000)
+        if resume:
+            size = agents.context_tokens(resume)
+            if size is None:
+                log.warning("run %s: context size of session %s unknown, resuming it", run_id, resume)
+            elif size > limit:
+                resume = None
         wt = worktree(cfg, pr)
         model, effort = config.model(cfg, role)
         store.update_run(db, run_id, model=model)

@@ -1,6 +1,7 @@
 """The only module that knows the `claude` CLI. Formats: SPEC.md, "Claude Code CLI facts"."""
 import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -131,6 +132,28 @@ def full_id(short):
     if sid is None:
         raise AgentError(f"no session {short} to resume")
     return sid
+
+
+def context_tokens(short):
+    """Prompt size of the session's latest turn, or None if unknown. SPEC.md, "Claude Code CLI facts" -> "Context size"."""
+    sid = full_id(short)
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects"
+    f = next(base.glob(f"*/{sid}.jsonl"), None)
+    if f is None:
+        return None
+    usage = None
+    for line in f.read_text(errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "assistant" and not d.get("isSidechain"):
+            u = (d.get("message") or {}).get("usage")
+            if u:
+                usage = u
+    if usage is None:
+        return None
+    return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
 def status(session_id, sessions=None):

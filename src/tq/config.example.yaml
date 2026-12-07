@@ -33,6 +33,7 @@ models:
 agents:
   remove_finished: true         # finished sessions leave `claude agents` (conversation stays for `claude --resume`).
                                 # Fix agents then start fresh instead of resuming the implement session; set false to keep resuming.
+  resume_max_tokens: 100000     # fix agents resume a session only up to this context size (tokens); bigger -> fresh session with plan section + notes. 0 = always fresh.
   permission_mode: auto          # Claude Code classifier approves safe commands; acceptEdits stops at every unlisted command
   # true only when tq and Claude's background service run isolated (container or separate user
   # without ~/.config/tq, ~/.ssh and a gh login). tq does not check it. With false, tq refuses
