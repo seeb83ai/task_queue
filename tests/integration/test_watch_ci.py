@@ -99,6 +99,35 @@ def test_fix_resumes_implement_session_when_free(setup, fake_claude):
     assert call["argv"][call["argv"].index("--resume") + 1] == "impl0001-0000-4000-8000-000000000000"
 
 
+def _two_sessions(db, tid, pr, fake_claude, listed):
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (?, ?, 'fix_ci', 'fix00001', 'x', 'stopped')", (tid, pr))
+    for s in listed:
+        fake_claude.add(s)
+    fake_claude.behave("sleep 5")
+
+
+def _resumed(fake_claude):
+    call = next(c for c in fake_claude.calls() if "--bg" in c["argv"])
+    return call["argv"][call["argv"].index("--resume") + 1]
+
+
+def test_fix_resumes_the_newest_fix_session(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    _two_sessions(db, tid, pr, fake_claude, ["impl0001", "fix00001"])
+    fake.set_pr(1, ci="red", log="boom")
+    watch.tick(db, cfg)
+    assert _resumed(fake_claude) == "fix00001-0000-4000-8000-000000000000"
+
+
+def test_fix_falls_back_to_an_older_listed_session(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    _two_sessions(db, tid, pr, fake_claude, ["impl0001"])
+    fake.set_pr(1, ci="red", log="boom")
+    watch.tick(db, cfg)
+    assert _resumed(fake_claude) == "impl0001-0000-4000-8000-000000000000"
+
+
 def test_fix_starts_fresh_when_the_implement_session_was_removed(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
     db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'gone0001', 'x', 'stopped')", (tid,))

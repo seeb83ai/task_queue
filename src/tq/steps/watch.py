@@ -27,7 +27,7 @@ def section(task, key):
 
 
 def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
-    """One fix agent per PR. Resumes the implement session when no other run of the task uses it."""
+    """One fix agent per PR. Resumes the task's newest implement or fix session when no other run of the task uses it."""
     if not may_start(db, cfg) or over_task_cap(db, cfg, pr["task_id"]):
         return
     task = store.get_task(db, pr["task_id"])
@@ -37,13 +37,17 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     try:
         store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
         busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result IN ('running','rate_limited') AND id!=?", (task["id"], run_id)).fetchone()
-        impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
-                             ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
+        roles = ("implement", *FIX_ROLES)
+        cands = [] if busy else [r[0] for r in db.execute(
+            f"SELECT session_id FROM runs WHERE task_id=? AND id!=? AND session_id IS NOT NULL "
+            f"AND role IN ({','.join('?' * len(roles))}) ORDER BY id DESC", (task["id"], run_id, *roles))]
+        listed = agents.list_sessions() if cands else {}
+        resume = next((c for c in cands if c in listed), None)
         wt = worktree(cfg, pr)
         model, effort = config.model(cfg, role)
         store.update_run(db, run_id, model=model)
         sid = agents.start(
-            cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=impl[0] if impl and not busy and agents.exists(impl[0]) else None,
+            cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=resume,
             name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
