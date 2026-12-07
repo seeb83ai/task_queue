@@ -78,3 +78,59 @@ def test_push_lease_rejects_branch_that_appeared_without_tracking_ref(repo, tmp_
     sh("update-ref", "-d", "refs/remotes/origin/tq/n", cwd=repo)  # no-op if absent
     with pytest.raises(git.GitError):
         git.push(repo, wt, "tq/n", force=True)
+
+
+def _plant_hook(repo, tmp_path, name):
+    hook = repo / ".git" / "hooks" / name
+    hook.write_text(f"#!/bin/sh\ntouch '{tmp_path / 'marker'}'\nexit 1\n")
+    hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("hook", ["pre-push", "post-checkout", "pre-rebase"])
+def test_daemon_git_skips_planted_hooks(repo, tmp_path, hook):
+    _plant_hook(repo, tmp_path, hook)
+    wt = git.worktree(repo, tmp_path / "wt" / "h", ref="origin/main", branch="h")
+    if hook == "pre-push":
+        (wt / "h.txt").write_text("h\n"); sh("add", ".", cwd=wt); sh("commit", "-qm", "h", cwd=wt)
+        git.push(repo, wt, "h")
+        assert sh("ls-remote", "origin", "h", cwd=repo)
+    elif hook == "pre-rebase":
+        (wt / "h.txt").write_text("h\n"); sh("add", ".", cwd=wt); sh("commit", "-qm", "h", cwd=wt)
+        (repo / "m.txt").write_text("m\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "m", cwd=repo)
+        sh("push", "-q", "origin", "main", cwd=repo)
+        assert git.rebase(repo, wt, "origin/main") == []
+    assert not (tmp_path / "marker").exists()
+
+
+def _worktree_scope_ssh(repo, wt):
+    sh("config", "extensions.worktreeConfig", "true", cwd=repo)
+    sh("config", "--worktree", "core.sshCommand", "ssh -v", cwd=wt)
+
+
+def _include_ssh(repo, wt):
+    (repo / ".git" / "extra.cfg").write_text("[core]\n\tsshCommand = ssh -v\n")
+    sh("config", "include.path", "extra.cfg", cwd=repo)
+
+
+@pytest.mark.parametrize("setup, key", [
+    (lambda r, wt: sh("config", "core.sshCommand", "ssh -v", cwd=r), "core.sshcommand"),
+    (lambda r, wt: sh("config", "credential.helper", "store", cwd=r), "credential.helper"),
+    (_worktree_scope_ssh, "core.sshcommand"),
+    (_include_ssh, "core.sshcommand"),
+])
+def test_fetch_and_push_refuse_repo_level_credential_config(repo, tmp_path, setup, key):
+    wt = git.worktree(repo, tmp_path / "wt" / "c", ref="origin/main", branch="c")
+    setup(repo, wt)
+    with pytest.raises(git.GitError, match=key):
+        git.push(repo, wt, "c")
+
+
+def test_global_credential_config_is_allowed(repo, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[core]\n\tsshCommand = ssh -v\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    wt = git.worktree(repo, tmp_path / "wt" / "g", ref="origin/main", branch="g")
+    git.push(repo, wt, "g")
+    assert sh("ls-remote", "origin", "g", cwd=repo)
