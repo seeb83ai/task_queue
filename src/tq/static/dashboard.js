@@ -40,7 +40,8 @@ export function badges(state, task) {
 }
 
 export function limitsText(state) {
-  return Object.entries(state.limits || {}).map(([k, [used, max]]) => `${k} ${used}/${max}`).join(" · ");
+  const text = Object.entries(state.limits || {}).map(([k, [used, max]]) => `${k} ${used}/${max}`).join(" · ");
+  return state.throttled ? `${text} · no new sessions: ${state.throttled}` : text;
 }
 
 export function attachCommand(run) {
