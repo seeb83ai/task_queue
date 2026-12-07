@@ -3,7 +3,7 @@ import json
 
 from tq import agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, guarded, may_start, notes, render, watch
+from tq.steps.common import db_file, fail_start, guarded, may_start, notes, render, watch
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -29,23 +29,22 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     run_id = store.start_pr_run(db, task["id"], pr["id"], role)
     if run_id is None:
         return
-    store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
-    busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
-    impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
-                         ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
-    wt = worktree(cfg, pr)
-    model, effort = config.model(cfg, role)
-    store.update_run(db, run_id, model=model)
     try:
+        store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
+        busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
+        impl = db.execute("""SELECT session_id FROM runs WHERE task_id=? AND role='implement' AND session_id IS NOT NULL
+                             ORDER BY id DESC LIMIT 1""", (task["id"],)).fetchone()
+        wt = worktree(cfg, pr)
+        model, effort = config.model(cfg, role)
+        store.update_run(db, run_id, model=model)
         sid = agents.start(
             cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=None if busy or not impl else impl[0],
             name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
         store.update_run(db, run_id, session_id=sid)
-    except (agents.AgentError, git.GitError) as e:
-        store.update_run(db, run_id, result="failed")
-        store.update_task(db, task["id"], attention=str(e)[:500])
+    except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
+        fail_start(db, run_id, task["id"], e)
 
 
 def finish_fix(db, cfg, run):

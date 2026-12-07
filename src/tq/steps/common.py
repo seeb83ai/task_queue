@@ -11,6 +11,15 @@ MAX_FAILURES = 2
 log = logging.getLogger("tq")
 
 
+def fail_start(db, run_id, task_id, e, back_state=None):
+    """A start after claim failed: fail the run, move the task back, show the error."""
+    log.error("run %s: start failed", run_id, exc_info=e)
+    store.update_run(db, run_id, result="failed")
+    if back_state:
+        store.transition(db, task_id, back_state)
+    store.update_task(db, task_id, attention=f"{type(e).__name__}: {e}"[:500])
+
+
 def db_file(db):
     return db.execute("PRAGMA database_list").fetchone()[2]
 

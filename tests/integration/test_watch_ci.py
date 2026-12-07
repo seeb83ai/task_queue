@@ -109,3 +109,15 @@ def test_external_merge_and_close(setup, fake_claude):
     fake.set_pr(1, state="merged")
     watch.tick(db, cfg)
     assert store.list_table(db, "prs")[0]["state"] == "merged"
+
+
+def test_start_fix_worktree_failure_fails_run_and_sets_attention(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    number, url = fake.open_pr("acme/api", "tq/never-pushed", "main", "Ghost", "x", draft=True)
+    ghost = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'ghost', 'api', 'tq/never-pushed', ?, ?, 'draft')",
+                       (tid, number, url)).lastrowid
+    fake.set_pr(number, ci="red", log="boom")
+    watch.tick(db, cfg)
+    runs = [r for r in store.list_table(db, "runs") if r["pr_id"] == ghost]
+    assert [r["result"] for r in runs] == ["failed"]
+    assert store.get_task(db, tid)["attention"]

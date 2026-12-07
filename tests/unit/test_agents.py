@@ -63,3 +63,18 @@ def test_list_sessions_skips_interactive(monkeypatch):
     out = '[{"kind": "interactive", "sessionId": "x", "status": "busy"}, {"id": "ab12", "pid": 1, "status": "idle"}]'
     monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": ""}))
     assert agents.list_sessions() == {"ab12": "waiting"}
+
+
+def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
+    seen = []
+    def fake_run(argv, **k):
+        seen.append(argv)
+        return type("P", (), {"stdout": "backgrounded · ab12 · n", "stderr": ""})
+    monkeypatch.setattr(agents.subprocess, "run", fake_run)
+    big = "x" * 200_000
+    agents.start({}, cwd=tmp_path, run_id=7, db="d", config="c", name="n", model="m", effort="e", prompt=big)
+    assert all(len(a.encode()) <= agents.MAX_ARG for a in seen[0])
+    assert (tmp_path / ".tq-prompt-7.md").read_text() == big
+    assert str(tmp_path / ".tq-prompt-7.md") in seen[0][-1]
+    agents.start({}, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
+    assert seen[1][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()

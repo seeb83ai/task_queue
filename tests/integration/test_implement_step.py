@@ -151,3 +151,11 @@ def test_second_pr_fails_once_first_pr_opened_once(env, setup, fake_claude, monk
     branch = task["branch"] if "branch" in task.keys() else "tq/add-ok-file-add-ok-file"
     mine = [p["project"] for p in fake.prs() if p["branch"] == branch]
     assert sorted(mine) == ["acme/api", "acme/web"]
+
+
+def test_unexpected_error_after_claim_fails_run_and_resets_task(setup, fake_claude):
+    db, cfg, tid, _ = setup
+    cfg["repos"] = []                               # the plan names a repo that is gone: KeyError
+    implement.tick(db, cfg)
+    t = store.get_task(db, tid)
+    assert store.running_runs(db) == [] and t["state"] == "approved" and "KeyError" in t["attention"]
