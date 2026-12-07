@@ -28,7 +28,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     task = store.get_task(db, pr["task_id"])
     run_id = store.start_pr_run(db, task["id"], pr["id"], role)
     if run_id is None:
-        return
+        return None
     try:
         store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
         busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result='running' AND id!=?", (task["id"], run_id)).fetchone()
@@ -43,8 +43,10 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
         store.update_run(db, run_id, session_id=sid)
+        return run_id
     except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
         fail_start(db, run_id, task["id"], e)
+        return None
 
 
 def finish_fix(db, cfg, run):
@@ -88,19 +90,22 @@ def poll(db, cfg, pr):
         elif free_review_slots(db, cfg) > 0:
             start_fix(db, cfg, pr, "fix_ci", {"log": vcs.ci_log(project, pr["number"])})
         return
-    comments = [c for c in st.new_comments if wanted(db, repo["instance"], inst, c)]
+    seen = {r[0] for r in db.execute("""SELECT j.value FROM runs, json_each(runs.comment_ids) j
+                                         WHERE runs.pr_id=? AND runs.session_id IS NOT NULL""", (pr["id"],))}
+    fresh = [c for c in st.new_comments if c.id not in seen]   # the cursor is inclusive: dedupe by id
+    comments = [c for c in fresh if wanted(db, repo["instance"], inst, c)]
     if comments and free_review_slots(db, cfg) <= 0:
         return                                          # keep the cursor: handled when a slot is free
-    if st.new_comments:
-        db.execute("UPDATE prs SET last_seen_comment=? WHERE id=?",
-                   (max(c.created_at for c in st.new_comments), pr["id"]))
-    if comments:
-        if pr["fix_rounds"] >= max_rounds:
-            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, new comments")
-        else:
-            start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
+    if comments and pr["fix_rounds"] < max_rounds:
+        if not start_fix(db, cfg, pr, "fix_review", {"comments": "\n\n".join(
                 f"### {c.id} by {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f"\n{c.body}"
-                for c in comments)}, comment_ids=[c.id for c in comments])
+                for c in comments)}, comment_ids=[c.id for c in comments]):
+            return                                      # failed start: keep the cursor, comments come back
+    elif comments:
+        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, new comments")
+    if fresh:
+        db.execute("UPDATE prs SET last_seen_comment=? WHERE id=?", (max(c.created_at for c in fresh), pr["id"]))
+    if comments:
         return
     if st.ci in ("green", "none") and st.draft:
         vcs.mark_ready(project, pr["number"])

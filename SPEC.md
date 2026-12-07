@@ -73,7 +73,7 @@ CREATE TABLE prs (
   state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned','draft','ready','mergeable','merged','closed')),
   ci TEXT, review TEXT,
   depends_on TEXT NOT NULL DEFAULT '[]',   -- JSON list of sibling keys
-  last_seen_comment TEXT,                  -- cursor for new comments
+  last_seen_comment TEXT,                  -- inclusive cursor for new comments; handled ones are deduped by id via runs.comment_ids
   fix_rounds INTEGER NOT NULL DEFAULT 0,
   UNIQUE (task_id, key)
 );
@@ -220,7 +220,7 @@ class Tracker(Protocol):
 # platforms: Vcs (GitHub, GitLab, Fake)
 class Vcs(Protocol):
     def open_pr(self, repo, branch, base, title, body, draft=True) -> tuple[int, str]
-    def status(self, repo, number, since_comment: str | None) -> PRStatus
+    def status(self, repo, number, since_comment: str | None) -> PRStatus   # since_comment is inclusive (created_at >= since)
     def ci_log(self, repo, number, max_lines=200) -> str            # failed jobs only, tail
     def reply(self, repo, number, comment_id, text) -> str          # returns posted comment id
     def mark_ready(self, repo, number) -> None

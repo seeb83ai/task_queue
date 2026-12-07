@@ -145,7 +145,7 @@ def test_status_reviews_threads_comments(gh):
     s = g.status("acme/api", 9, "2026-01-01T00:00:00Z")
     assert (s.state, s.draft, s.approvals, s.changes_requested, s.open_threads, s.behind, s.conflict) == \
         ("open", False, 2, False, 2, True, False)
-    assert [(c.id, c.is_bot, c.path, c.line) for c in s.new_comments] == [("r:5", False, "x.py", 3), ("i:2", True, None, None)]
+    assert [(c.id, c.is_bot, c.path, c.line) for c in s.new_comments] == [("i:1", False, None, None), ("r:5", False, "x.py", 3), ("i:2", True, None, None)]
 
 
 def test_status_merged_and_conflict(gh):
