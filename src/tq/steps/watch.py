@@ -41,8 +41,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         cands = [] if busy else [r[0] for r in db.execute(
             f"SELECT session_id FROM runs WHERE task_id=? AND id!=? AND session_id IS NOT NULL "
             f"AND role IN ({','.join('?' * len(roles))}) ORDER BY id DESC", (task["id"], run_id, *roles))]
-        listed = agents.list_sessions() if cands else {}
-        resume = next((c for c in cands if c in listed), None)
+        resume = next((c for c in cands if agents.exists(c)), None)   # [] is a valid answer here: all removed
         wt = worktree(cfg, pr)
         model, effort = config.model(cfg, role)
         store.update_run(db, run_id, model=model)
