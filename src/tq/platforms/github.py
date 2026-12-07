@@ -64,10 +64,13 @@ class GitHub:
         i = r.json()
         labels = [lbl["name"] for lbl in i.get("labels", [])]
         prio = next((p for lbl, p in self.tracker.get("priority_labels", {}).items() if lbl in labels), None)
+        logins = [a["login"] for a in i.get("assignees") or []]
+        # me() only for 2+ assignees: no extra /user call in the common case
+        assignee = self.me() if len(logins) > 1 and self.me() in logins else (logins[0] if logins else None)
         parent = self._optional(f"/repos/{project}/issues/{n}/parent")
         return Ticket(
             ref=ref, instance=self.name, title=i["title"], body=i.get("body") or "", status=i["state"],
-            priority=prio, assignee=(i.get("assignee") or {}).get("login"), url=i["html_url"],
+            priority=prio, assignee=assignee, url=i["html_url"],
             parent=self._ref(parent, project) if parent else None,
             children=[self._ref(c, project) for c in self._optional(f"/repos/{project}/issues/{n}/sub_issues") or []],
             blocked_by=[self._ref(b, project) for b in
