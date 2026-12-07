@@ -5,7 +5,7 @@ from datetime import datetime
 
 from tq import actions, agents, config, git, platforms, store
 from tq.plan import PlanError, split
-from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch
+from tq.steps.common import db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch, watch_runs
 
 ACTIVE = ("draft", "ready", "mergeable")
 FIX_ROLES = ("fix_ci", "fix_review", "fix_rebase")
@@ -293,11 +293,9 @@ def update_task_states(db):
 def runs_tick(db, cfg):
     """Fast part: watch fix sessions and push finished fixes."""
     running = [r for role in FIX_ROLES for r in store.running_runs(db, role)]
-    sessions = agents.list_sessions() if running else {}
-    for run in running:
-        if run["session_id"]:
-            guarded(db, cfg, "session", run["id"], run["task_id"],
-                    lambda run: watch(db, run, agents.status(run["session_id"], sessions)), run)
+    watch_runs(db, running, watcher=lambda db, run, sessions: guarded(
+        db, cfg, "session", run["id"], run["task_id"],
+        lambda: watch(db, run, agents.status(run["session_id"], sessions))))
     post_replies(db, cfg)
     for run in db.execute(f"SELECT * FROM runs WHERE result='done' AND role IN {FIX_ROLES}").fetchall():
         guarded(db, cfg, "finish", run["id"], run["task_id"], finish_fix, db, cfg, dict(run))

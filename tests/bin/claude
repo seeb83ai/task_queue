@@ -49,6 +49,15 @@ if args[:1] == ["_run"]:                      # internal: run behaviour, then go
     subprocess.run(os.environ.get("FAKE_CLAUDE_BEHAVIOR", "true"), shell=True, env=env)
     update(lambda d: d[sid].update(status="idle", state="done") if d[sid].get("status") else None)
 elif args[:1] == ["agents"]:
+    for flag, out, code in (("agents-empty", "[]", 0), ("agents-fail", "", 1)):   # one-shot: file holds a count
+        f = home / flag
+        if f.exists() and int(f.read_text()) > 0:
+            f.write_text(str(int(f.read_text()) - 1))
+            if code:
+                print("service restarting", file=sys.stderr)
+            else:
+                print(out)
+            sys.exit(code)
     print(json.dumps(update(lambda d: [{"id": k, "sessionId": f"{k}-0000-4000-8000-000000000000", **v}
                                        for k, v in d.items()])))
 elif args[:1] == ["stop"]:

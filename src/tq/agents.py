@@ -114,7 +114,10 @@ def _agent_list():
 
 def list_sessions():
     # interactive sessions are listed too, without a short id
-    return {e["id"]: map_status(e) for e in _agent_list() if "id" in e}
+    entries = _agent_list()
+    if not entries:   # only called while runs are running, so [] = the background service does not answer
+        raise AgentError("claude agents --json: empty list")
+    return {e["id"]: map_status(e) for e in entries if "id" in e}
 
 
 def exists(short):

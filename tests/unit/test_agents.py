@@ -189,3 +189,11 @@ def test_start_without_socat_raises_before_running(tmp_path, monkeypatch):
     with pytest.raises(agents.AgentError, match="socat"):
         agents.start(cfg, cwd=tmp_path, run_id=1, db=tmp_path / "tq.db", config="c", name="n", model="m",
                      effort="e", prompt="p", resume="abc")
+
+
+@pytest.mark.parametrize("code, out", [(1, "[]"), (0, "[]"), (0, "not json")])
+def test_list_sessions_no_answer_raises(monkeypatch, code, out):
+    monkeypatch.setattr(agents.subprocess, "run",
+                        lambda *a, **k: type("P", (), {"stdout": out, "stderr": "boom", "returncode": code}))
+    with pytest.raises(agents.AgentError):
+        agents.list_sessions()

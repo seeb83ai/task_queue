@@ -2,7 +2,7 @@
 import shutil
 
 from tq import actions, agents, config, git, store
-from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, untrusted, watch
+from tq.steps.common import db_file, fail_start, may_start, over_task_cap, notes, render, untrusted, watch_runs
 MODE_RULES = {
     "full": "Then interview the user relentlessly (grill-me): walk every branch of the design, one question at a time, each with your recommended answer.",
     "light": "Then ask the user only the questions you could not answer yourself, one at a time, each with your recommended answer. With no open questions, write the plan directly.",
@@ -99,10 +99,7 @@ def auto_approve(db, cfg):
 def tick(db, cfg):
     plan_without_agent(db, cfg)
     running = store.running_runs(db, "plan")
-    sessions = agents.list_sessions() if running else {}
-    for run in running:
-        if run["session_id"]:
-            watch(db, run, agents.status(run["session_id"], sessions), back_state="new")
+    watch_runs(db, running, back_state="new")
     cleanup(db, cfg)
 
     limits = cfg.get("limits", {})

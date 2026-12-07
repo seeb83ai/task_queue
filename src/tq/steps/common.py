@@ -5,10 +5,12 @@ from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from string import Template
 
-from tq import platforms, store, usage
+from tq import agents, platforms, store, usage
 
 WAITING = "waiting for you: claude attach "
 MAX_FAILURES = 2
+# ponytail: counts ticks (~5 s each, fix runs are watched twice per poll); raise it if service restarts take longer
+MAX_MISSES = 5
 log = logging.getLogger("tq")
 
 
@@ -66,6 +68,14 @@ def watch(db, run, session, *, back_state=None):
     back_state=None (PR fix runs) leaves the task state alone and ignores MAX_FAILURES:
     fix runs are limited by fix_rounds_per_pr."""
     task = store.get_task(db, run["task_id"])
+    if session == "unknown":   # not listed: the service may be restarting, so fail only after MAX_MISSES in a row
+        misses = run["misses"] + 1
+        store.update_run(db, run["id"], misses=misses)
+        run["misses"] = misses
+        if misses < MAX_MISSES:
+            return
+    elif session in ("running", "waiting") and run["misses"]:
+        store.update_run(db, run["id"], misses=0)
     if session == "running":
         if (task["attention"] or "").startswith(WAITING):
             store.update_task(db, task["id"], attention=None)
@@ -86,6 +96,23 @@ def watch(db, run, session, *, back_state=None):
                               (task["id"], run["role"])).fetchone()[0]
         store.update_task(db, task["id"], attention=f"{run['role']} failed {failures}x; check `claude agents`"
                           if failures >= MAX_FAILURES else None)
+
+
+def watch_runs(db, runs, *, back_state=None, watcher=None):
+    """Watch running runs; skip this tick when `claude agents` gives no answer."""
+    runs = [r for r in runs if r["session_id"]]
+    if not runs:
+        return
+    try:
+        sessions = agents.list_sessions()
+    except agents.AgentError as e:
+        log.warning("session list skipped: %s", e)
+        return
+    for run in runs:
+        if watcher:   # the caller guards the whole per-run step, status lookup included
+            watcher(db, run, sessions)
+        else:
+            watch(db, run, agents.status(run["session_id"], sessions), back_state=back_state)
 
 
 def emit(db, cfg, task, event):
