@@ -204,4 +204,4 @@ decision between resume and a fresh session. Details: SPEC.md, Claude Code CLI f
 
 ## 12. Not included for now (YAGNI)
 
-Dollar budgets, time windows, permission override per repo, launchd/Windows service, plugin system, separate repo memory (CLAUDE.md does that), dashboard auth, mirroring notes into tickets, stacked PRs, built-in producer scheduler, LLM dedup.
+Dollar budgets, time windows, permission override per repo, launchd/Windows service, plugin system, separate repo memory (CLAUDE.md does that), dashboard user accounts, mirroring notes into tickets, stacked PRs, built-in producer scheduler, LLM dedup.

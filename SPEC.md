@@ -193,6 +193,7 @@ tq priority <id> <P0..P3>
 tq pause [<id>] | tq resume [<id>]        # without id: global
 tq repo add <path> [--no-agent] [--yes --trust-checks] | tq repo list
 # proposed checks are always shown and need an explicit `y`; commands outside the runner allowlist or with substitution/control characters are flagged, and `--yes --trust-checks` drops them
+tq dashboard                              # prints the dashboard login link (user command)
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
@@ -287,17 +288,19 @@ The `rate-limit` loop runs first in each daemon round, so resumes go before new 
 
 ## 10. HTTP API
 
-`127.0.0.1:<port>`, JSON. No login; four guards block cross-site and DNS-rebinding requests.
+`127.0.0.1:<port>`, JSON. A login cookie plus four guards block cross-site, DNS-rebinding and same-host (repo check) requests.
 "Loopback" means `localhost`, `127.0.0.0/8` or `::1`.
 
 1. **Loopback-only bind.** A non-loopback `service.dashboard.host` refuses to start: `tq serve` prints that you must bind to 127.0.0.1 and use an SSH tunnel, then exits with code 1.
 2. **Host.** Every request needs a `Host` header whose hostname is loopback (the port is ignored). Else 403 `{"error": "forbidden"}`.
+2b. **Login cookie.** Every request except `GET /?key=` needs the cookie `tq_<port>` equal to `meta.web_token` (compared in constant time; a malformed `Cookie` header counts as missing). Else 403 `{"error": "forbidden: open the link from `tq dashboard`"}`. Repo checks share the daemon's loopback but cannot read the DB, so they cannot get the value. `tq dashboard` prints `http://<host>:<port>/?key=<web_token>`; `tq serve` does not print it (the journal is readable from a check). The cookie name has the port because browsers share cookies across ports of `127.0.0.1`.
 3. **POST.** Every POST needs `Content-Type: application/json` (a `charset` parameter is allowed), no `Origin` or a loopback `Origin` (`null` is foreign), and `X-TQ-Token` equal to the per-process token. Else 403 `{"error": "forbidden"}`, before the body is read.
-4. **Token.** `web.start` makes a random token per process. `GET /` puts it into `<meta name="tq-token">`; `dashboard.js` sends it as `X-TQ-Token`.
+4. **Token.** `web.token(db)` makes a random token once and keeps it in `meta.web_token`, so it survives restarts. `GET /` puts it into `<meta name="tq-token">`; `dashboard.js` sends it as `X-TQ-Token`.
 
 | Method | Path | Body / result |
 |---|---|---|
-| GET | `/` | `index.html` with the token |
+| GET | `/?key=<web_token>` | login: 303 to `/` with `Set-Cookie: tq_<port>=<token>; HttpOnly; SameSite=Strict; Path=/`; a wrong or empty key is 403 |
+| GET | `/` | `index.html` with the token (cookie needed) |
 | GET | `/dashboard.js` | static |
 | GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only), usage, paused, repos (configured repo names)}` |
 | GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |

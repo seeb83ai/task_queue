@@ -1,5 +1,6 @@
 """Dashboard HTTP server (stdlib). No logic of its own: it reads the store."""
 import contextlib
+import http.cookies
 import hmac
 import ipaddress
 import json
@@ -13,7 +14,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -60,15 +61,19 @@ def loopback(name):
         return False
 
 
+def token(db):
+    """The dashboard login secret; kept in the DB so it survives service restarts (first start wins)."""
+    db.execute("INSERT OR IGNORE INTO meta VALUES ('web_token', ?)", (secrets.token_urlsafe(32),))
+    return store.get_meta(db, "web_token")
+
+
 def start(db_path, host, port, cfg=None):
     """Start the server in a daemon thread; returns the server (has .thread, .shutdown())."""
     if not loopback(host):
         raise ValueError(f"dashboard host {host!r} is not loopback: bind it to 127.0.0.1 "
                          "and reach it from other machines through an SSH tunnel")
     with contextlib.closing(store.connect(db_path)) as db:
-        # kept in the DB so a page opened before a service restart keeps working (the service restarts often)
-        db.execute("INSERT OR IGNORE INTO meta VALUES ('web_token', ?)", (secrets.token_urlsafe(32),))   # first start wins
-        token = store.get_meta(db, "web_token")
+        tok = token(db)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -83,14 +88,22 @@ def start(db_path, host, port, cfg=None):
             self.wfile.write(data)
 
         def forbidden(self):
-            """Block DNS rebinding (Host) and cross-site writes (Content-Type, Origin, token)."""
+            """Block DNS rebinding (Host), cookie-less clients (repo checks share the loopback) and cross-site writes."""
             h = self.headers
             ok = loopback(urlsplit("//" + (h.get("Host") or "")).hostname)
+            if ok:
+                try:
+                    jar = http.cookies.SimpleCookie(h.get("Cookie") or "")
+                except http.cookies.CookieError:
+                    jar = {}
+                c = jar.get(f"tq_{self.server.server_port}")
+                if not (c and hmac.compare_digest(c.value, tok)):
+                    return self.send(403, {"error": "forbidden: open the link from `tq dashboard`"}) or True
             if ok and self.command == "POST":
                 origin = h.get("Origin")
                 ok = ((h.get("Content-Type") or "").split(";")[0].strip().lower() == "application/json"
                       and (origin is None or loopback(urlsplit(origin).hostname))
-                      and hmac.compare_digest(h.get("X-TQ-Token") or "", token))
+                      and hmac.compare_digest(h.get("X-TQ-Token") or "", tok))
             if not ok:
                 self.send(403, {"error": "forbidden"})
             return not ok
@@ -127,12 +140,23 @@ def start(db_path, host, port, cfg=None):
             return body
 
         def do_GET(self):
+            u = urlsplit(self.path)
+            if u.path == "/" and (key := parse_qs(u.query, keep_blank_values=True).get("key")):   # login: host guard, then the key
+                if not loopback(urlsplit("//" + (self.headers.get("Host") or "")).hostname):
+                    return self.send(403, {"error": "forbidden"})
+                if not hmac.compare_digest(key[0], tok):
+                    return self.send(403, {"error": "forbidden"})
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.send_header("Set-Cookie", f"tq_{self.server.server_port}={tok}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             if self.forbidden():
                 return
-            if self.path in STATIC:
-                name, ctype = STATIC[self.path]
+            if u.path in STATIC:
+                name, ctype = STATIC[u.path]
                 data = (files("tq") / "static" / name).read_bytes()
-                return self.send(200, data.replace(b"__TQ_TOKEN__", token.encode()) if self.path == "/" else data, ctype)
+                return self.send(200, data.replace(b"__TQ_TOKEN__", tok.encode()) if u.path == "/" else data, ctype)
             self.serve(self.get)
 
         def get(self):

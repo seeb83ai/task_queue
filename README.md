@@ -40,6 +40,7 @@ Tokens come from environment variables named in the config (`token_env`). They a
 
 ```bash
 tq serve                               # daemon + dashboard on http://127.0.0.1:7878
+tq dashboard                           # login link for the dashboard
 tq add "Rate limiting for the API" --repo my-repo
 tq add owner/repo#42                   # or an issue URL, a Jira key, or file:<name>
 tq approve 7                           # approve a plan (or use the dashboard)
@@ -103,7 +104,7 @@ instance's `trusted_authors`. A PR comment from someone else does not start a fi
 someone else is a note that agents do not see, an edit to a ticket's title or body by someone else is shown to you, not used, and an auto-imported ticket from someone else waits as `proposed`.
 Ticket bodies, review comments and CI logs go into prompts inside a marked `<untrusted-input>` block.
 
-**The dashboard has no login.** It binds to loopback only and refuses to start on another host (use an SSH tunnel).
+**The dashboard needs a login link from `tq dashboard`** (it sets an HttpOnly cookie); repo checks cannot read the cookie value because the DB is hidden from them. It binds to loopback only and refuses to start on another host (use an SSH tunnel).
 It rejects foreign `Host` headers and blocks cross-site requests with a per-process token.
 
 ## Autostart (optional)
