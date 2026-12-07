@@ -115,6 +115,10 @@ def rebase(repo, path, onto):
     return files
 
 
+def is_ancestor(path, rev):
+    return _git("merge-base", "--is-ancestor", rev, "HEAD", cwd=path).returncode == 0
+
+
 def rebase_in_progress(path):
     return any((Path(path) / run("rev-parse", "--git-path", d, cwd=path)).exists()
                for d in ("rebase-merge", "rebase-apply"))

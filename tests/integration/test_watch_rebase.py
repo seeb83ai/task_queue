@@ -182,6 +182,60 @@ def test_rejected_fix_push_counts_the_round(setup, repo, fake_claude):
     watch.tick(db, cfg)
     fake_claude.wait_idle()
     watch.runs_tick(db, cfg)
-    assert "push failed" in store.get_task(db, 1)["attention"]
+    assert "commits tq did not push" in store.get_task(db, 1)["attention"]
     assert store.list_table(db, "prs")[0]["fix_rounds"] == 1   # else every tick starts a new fix agent
     assert "reviewer review.txt" in remote_log(repo)
+
+
+FIX = "cd api && echo fixed > fix.txt && git add fix.txt && git commit -qm fix && tq done"
+
+
+def test_fix_push_after_local_rebase_is_force_pushed_with_lease(setup, repo, fake_claude):
+    """PR 7: the fix agent rebased onto main, so its push is rejected as non-fast-forward."""
+    db, cfg, fake, wt = setup
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave(FIX)
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    advance_main(repo, "other.txt", "x\n")
+    sh("fetch", "-q", cwd=wt)
+    sh("rebase", "-q", "origin/main", cwd=wt)
+    watch.runs_tick(db, cfg)
+    assert remote_log(repo)[:3] == ["fix", "branch change", "main changes other.txt"]
+    assert store.get_task(db, 1)["attention"] is None
+    pr = store.list_table(db, "prs")[0]
+    assert pr["fix_rounds"] == 1
+    assert pr["pushed_sha"] == sh("rev-parse", f"origin/{BRANCH}", cwd=repo)
+    assert db.execute("SELECT result FROM runs WHERE role='fix_ci'").fetchone()[0] == "stopped"
+
+
+def test_fix_push_conflict_starts_rebase_agent(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave(FIX)
+    watch.tick(db, cfg)
+    fake_claude.wait_idle()
+    advance_main(repo, "other.txt", "x\n")
+    sh("fetch", "-q", cwd=wt)
+    sh("rebase", "-q", "origin/main", cwd=wt)        # local history rewritten
+    advance_main(repo, "file.txt", "main\n")         # the service rebase conflicts
+    fake_claude.behave("sleep 5")
+    watch.runs_tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert run["role"] == "fix_rebase"
+    assert store.get_task(db, 1)["attention"] is None
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 2
+
+
+def test_fix_start_aborts_leftover_rebase(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "file.txt", "main\n")
+    sh("fetch", "-q", cwd=wt)
+    subprocess.run(["git", "rebase", "origin/main"], cwd=wt, capture_output=True)   # a fix_rebase agent's leftover
+    assert git.rebase_in_progress(wt)
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert run["role"] == "fix_ci"
+    assert not git.rebase_in_progress(wt)
