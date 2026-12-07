@@ -234,6 +234,33 @@ def test_attention_or_paused_task_is_skipped(setup, fake_claude, field, value):
     assert not store.list_table(db, "runs") and not bg_calls(fake_claude)
 
 
+@pytest.mark.parametrize("field,value", [("attention", "x"), ("paused", 1)])
+def test_merged_pr_is_tracked_despite_attention_or_paused(setup, fake_claude, field, value):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute(f"UPDATE tasks SET {field}=? WHERE id=?", (value, tid))
+    fake.set_pr(1, state="merged")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] == "merged"
+
+
+def test_closed_pr_is_tracked_despite_attention(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("UPDATE tasks SET attention='x' WHERE id=?", (tid,))
+    fake.set_pr(1, state="closed")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] == "closed"
+    assert "closed by hand" in store.get_task(db, tid)["attention"]
+
+
+def test_attention_task_does_not_become_mergeable(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("UPDATE tasks SET attention='x' WHERE id=?", (tid,))
+    fake.set_pr(1, ci="green", draft=False, approvals=1)
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] != "mergeable"
+    assert store.get_task(db, tid)["state"] != "mergeable"
+
+
 @pytest.mark.parametrize("state", ["cancelled", "approved"])
 def test_task_not_in_review_is_skipped(setup, fake_claude, state):
     db, cfg, tid, pr, fake, _ = setup

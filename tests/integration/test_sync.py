@@ -261,6 +261,22 @@ def test_ticket_closed_by_the_merge_completes_instead_of_cancelling(setup, env):
     assert store.list_table(db, "prs")[0]["state"] == "merged"
 
 
+def test_closed_ticket_does_not_act_on_task_with_attention(setup, env):
+    from tq.platforms.fake import Fake
+    db, cfg, tracker, _ = setup
+    cfg["instances"]["fake"] = {"type": "fake", "path": str(env / "fake")}
+    cfg["repos"][0] |= {"instance": "fake", "project": "acme/api", "tracker": "files"}
+    fake = Fake("fake", cfg["instances"]["fake"])
+    fake.open_pr("acme/api", "b", "main", "t", "", draft=False)
+    fake.set_pr(1, ci="red")
+    tid, ref = imported(db, tracker, "Red", state="in_review")
+    store.update_task(db, tid, attention="x")
+    db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'api', 'api', 'b', 1, 'u', 'ready')", (tid,))
+    tracker.emit(ref, "done")
+    sync.tick(db, cfg)
+    assert not [r for r in store.list_table(db, "runs") if r["role"] == "fix_ci"]
+
+
 def test_mass_reassign_keeps_other_attention(setup):
     db, cfg, tracker, tickets = setup
     tids = reassigned_tasks(db, tracker, tickets, 4)
