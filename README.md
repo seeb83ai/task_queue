@@ -110,7 +110,7 @@ It rejects foreign `Host` headers and blocks cross-site requests with a per-proc
 ## Autostart (optional)
 
 ```bash
-tq install-service                     # writes ~/.config/systemd/user/tq.service
+tq install-service                     # writes ~/.config/systemd/user/tq.service (KillMode=process: a tq restart does not kill running agents; after upgrading, run it and `systemctl --user daemon-reload` again)
 echo "GITHUB_TOKEN=..." >> ~/.config/tq/env && chmod 600 ~/.config/tq/env
 systemctl --user daemon-reload && systemctl --user enable --now tq
 loginctl enable-linger $USER           # start at boot without login

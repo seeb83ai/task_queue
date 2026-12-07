@@ -67,7 +67,8 @@ def watch(db, run, session, *, back_state=None):
     back_state=None (PR fix runs) leaves the task state alone and ignores MAX_FAILURES:
     fix runs are limited by fix_rounds_per_pr."""
     task = store.get_task(db, run["task_id"])
-    if session == "unknown":   # not listed: the service may be restarting, so fail only after MAX_MISSES in a row
+    if session in ("unknown", "exited"):   # not listed, or listed without pid: the service may be restarting, or Claude Code
+        # is about to restart the session itself (same short id, gap ~10 s), so fail only after MAX_MISSES in a row
         misses = run["misses"] + 1
         store.update_run(db, run["id"], misses=misses)
         run["misses"] = misses
@@ -86,6 +87,7 @@ def watch(db, run, session, *, back_state=None):
         if rate_limited(db, run):
             return
         store.update_run(db, run["id"], result="failed")
+        agents.stop(run["session_id"])   # a late auto-restart must not work beside a retry run
         if not back_state:
             if (task["attention"] or "").startswith(WAITING):
                 store.update_task(db, task["id"], attention=None)

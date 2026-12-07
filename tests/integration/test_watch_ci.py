@@ -3,7 +3,7 @@ import pytest
 
 from tq import git, store
 from tq.platforms.fake import Fake
-from tq.steps import watch
+from tq.steps import common, watch
 
 from conftest import git as sh
 
@@ -315,6 +315,8 @@ def test_agent_exits_without_done_five_times_then_needs_user(setup, fake_claude)
         watch.tick(db, cfg)                 # idle -> waiting, WAITING attention
         [run] = store.running_runs(db)
         fake_claude.exit(run["session_id"])
+        for _ in range(common.MAX_MISSES - 1):   # the last miss comes with the next round's first tick
+            watch.tick(db, cfg)
     watch.tick(db, cfg)
     watch.tick(db, cfg)
     assert len(bg_calls(fake_claude)) == 5

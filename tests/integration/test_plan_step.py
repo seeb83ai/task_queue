@@ -1,7 +1,7 @@
 import json
 
 from tq import store, usage
-from tq.steps import plan as plan_step
+from tq.steps import common, plan as plan_step
 
 from conftest import git as sh
 
@@ -85,7 +85,8 @@ def test_exited_without_submit_retries_once_then_needs_user(env, cfg, fake_claud
         fake_claude.wait_idle()
         sid = store.list_table(db, "runs")[-1]["session_id"]
         fake_claude.exit(sid)
-        plan_step.tick(db, cfg)
+        for _ in range(common.MAX_MISSES):
+            plan_step.tick(db, cfg)
     task = store.get_task(db, tid)
     assert [r["result"] for r in store.list_table(db, "runs")] == ["failed", "failed"]
     assert task["state"] == "new" and "failed" in task["attention"]
