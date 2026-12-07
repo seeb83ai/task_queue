@@ -28,10 +28,9 @@ def test_command_puts_prompt_last_after_a_single_value_flag(tmp_path):
     assert argv[-3:] == ["-n", "tq#1 plan · x", "do it"]
 
 
-def test_resume_command_uses_the_full_session_id(monkeypatch):
-    out = '[{"id": "ab12", "sessionId": "ab12-full-uuid"}]'
-    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out, "stderr": "", "returncode": 0}))
-    argv = agents.command(CFG, name="n", prompt="checks failed", model="m", effort="e", resume="ab12")
+def test_resume_command_passes_the_given_uuid_without_a_list_call(monkeypatch):
+    monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: pytest.fail("no subprocess call expected"))
+    argv = agents.command(CFG, name="n", prompt="checks failed", model="m", effort="e", resume="ab12-full-uuid")
     assert argv[argv.index("--resume") + 1] == "ab12-full-uuid"
 
 
@@ -75,7 +74,7 @@ def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
     seen = []
     def fake_run(argv, **k):
         seen.append(argv)
-        return type("P", (), {"stdout": "backgrounded · ab12 · n", "stderr": ""})
+        return type("P", (), {"stdout": "backgrounded · ab12 · n" if argv[1] == "--bg" else "[]", "stderr": "", "returncode": 0})
     monkeypatch.setattr(agents.subprocess, "run", fake_run)
     big = "x" * 200_000
     agents.start(ISO, cwd=tmp_path, run_id=7, db="d", config="c", name="n", model="m", effort="e", prompt=big)
@@ -83,7 +82,7 @@ def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
     assert (tmp_path / ".tq-prompt-7.md").read_text() == big
     assert str(tmp_path / ".tq-prompt-7.md") in seen[0][-1]
     agents.start(ISO, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
-    assert seen[1][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()
+    assert seen[2][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()
 
 
 def _fake_list(monkeypatch, *, rc, out="", err=""):
@@ -97,10 +96,8 @@ def test_full_id_reports_a_failed_list_not_a_missing_session(monkeypatch):
     assert "exit 1" in str(e.value) and "service down" in str(e.value) and "no session" not in str(e.value)
 
 
-def test_exists_and_list_sessions_raise_on_a_failed_list(monkeypatch):
+def test_list_sessions_raises_on_a_failed_list(monkeypatch):
     _fake_list(monkeypatch, rc=1, err="service down")
-    with pytest.raises(agents.AgentError, match="service down"):
-        agents.exists("ab12")
     with pytest.raises(agents.AgentError, match="service down"):
         agents.list_sessions()
 
@@ -111,7 +108,7 @@ def test_full_id_of_an_unlisted_session_says_no_session(monkeypatch):
         agents.full_id("ab12")
 
 
-def _resume_run(monkeypatch, stop_rc):
+def _resume_run(monkeypatch, stop_rc, list_rc=0):
     seen = []
     def fake_run(argv, **k):
         seen.append(argv)
@@ -119,7 +116,7 @@ def _resume_run(monkeypatch, stop_rc):
         if argv[:2] == ["claude", "stop"]:
             return P(err="boom" if stop_rc else "", rc=stop_rc)
         if argv[:2] == ["claude", "agents"]:
-            return P(out='[{"id":"ab12","sessionId":"ab12-full-uuid"}]')
+            return P(out='[{"id":"cd34","sessionId":"cd34-full-uuid"}]', rc=list_rc)
         return P(out="backgrounded · cd34 · n")
     monkeypatch.setattr(agents.subprocess, "run", fake_run)
     return seen
@@ -128,14 +125,49 @@ def _resume_run(monkeypatch, stop_rc):
 def test_resume_with_a_failed_stop_raises_and_starts_nothing(tmp_path, monkeypatch):
     seen = _resume_run(monkeypatch, 1)
     with pytest.raises(agents.AgentError) as e:
-        agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12")
+        agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12-full-uuid")
     assert "exit 1" in str(e.value) and "boom" in str(e.value)
     assert not any("--bg" in a for a in seen)
 
 
 def test_resume_with_a_good_stop_starts_the_session(tmp_path, monkeypatch):
-    _resume_run(monkeypatch, 0)
-    assert agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12") == "cd34"
+    seen = _resume_run(monkeypatch, 0)
+    got = agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p", resume="ab12-full-uuid")
+    assert got == ("cd34", "cd34-full-uuid")
+    assert ["claude", "stop", "ab12-full"[:8]] in seen
+    bg = next(a for a in seen if "--bg" in a)
+    assert bg[bg.index("--resume") + 1] == "ab12-full-uuid"
+    assert sum(a[:2] == ["claude", "agents"] for a in seen) == 1   # the one read of the new UUID
+
+
+def test_resume_of_a_removed_session_ignores_the_stop_that_finds_no_session(tmp_path, monkeypatch):
+    def fake_run(argv, **k):
+        P = lambda out="", err="", rc=0: type("P", (), {"stdout": out, "stderr": err, "returncode": rc})
+        if argv[:2] == ["claude", "stop"]:
+            return P(err="No session matching 'ab12full'. Run 'claude agents' to list running sessions.", rc=1)
+        return P(out="backgrounded · ab12 · n" if "--bg" in argv else "[]")
+    monkeypatch.setattr(agents.subprocess, "run", fake_run)
+    assert agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p",
+                        resume="ab12full-uuid")[0] == "ab12"
+
+
+def test_start_without_a_uuid_when_the_list_fails_after_a_good_start(tmp_path, monkeypatch):
+    _resume_run(monkeypatch, 0, list_rc=1)
+    assert agents.start(ISO, cwd=tmp_path, run_id=1, db="d", config="c", name="n", model="m", effort="e", prompt="p") == ("cd34", None)
+
+
+def test_resume_id_prefers_the_stored_uuid_then_looks_it_up(monkeypatch):
+    _fake_list(monkeypatch, rc=0, out='[{"id": "ab12", "sessionId": "ab12-full-uuid"}]')
+    assert agents.resume_id({"session_uuid": "u", "session_id": "ab12"}) == "u"
+    assert agents.resume_id({"session_uuid": None, "session_id": "ab12"}) == "ab12-full-uuid"
+
+
+def test_resumable_needs_a_transcript(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert not agents.resumable("u1")
+    (tmp_path / "projects" / "x").mkdir(parents=True)
+    (tmp_path / "projects" / "x" / "u1.jsonl").touch()
+    assert agents.resumable("u1") and not agents.resumable("u2")
 
 
 def _argv(cfg, **kw):
@@ -246,17 +278,15 @@ def _asst(n, side=False):
 
 def test_context_tokens_sums_the_last_main_chain_assistant_line(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(agents, "full_id", lambda s: "sid1")
     _transcript(tmp_path, [_asst(1), _asst(2), _asst(999, side=True), "{broken", json.dumps({"type": "user"})])
-    assert agents.context_tokens("ab12") == 13
+    assert agents.context_tokens("sid1") == 13
 
 
 def test_context_tokens_unknown_without_transcript_or_usage(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(agents, "full_id", lambda s: "sid1")
-    assert agents.context_tokens("ab12") is None
+    assert agents.context_tokens("sid1") is None
     _transcript(tmp_path, [json.dumps({"type": "assistant", "message": {}})])
-    assert agents.context_tokens("ab12") is None
+    assert agents.context_tokens("sid1") is None
 
 
 def transcript(tmp_path, monkeypatch, *lines):

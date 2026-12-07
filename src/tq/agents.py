@@ -31,8 +31,8 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, setti
             "--permission-mode", a.get("permission_mode", "auto"),
             # restricted: file tools stay in the session folder, no user/project settings, hooks, MCP or WebFetch
             "--restricted", "--strict-mcp-config", "--tools", tools]
-    if resume:   # --resume needs the full session UUID; the short id opens the session picker
-        argv += ["--resume", full_id(resume)]
+    if resume:   # the full session UUID; the short id opens the session picker
+        argv += ["--resume", resume]
     if a.get("allowed_tools"):
         argv += ["--allowed-tools", ",".join(a["allowed_tools"])]
     if a.get("disallowed_tools"):
@@ -133,9 +133,10 @@ def probe_sandbox(cfg, db, config, always=False):
 
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
-    """Start (or resume) a background session; returns the short session id.
-    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
-    agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
+    """Start (or resume) a background session; returns (short session id, full session UUID or None).
+    `resume` is the full UUID of the conversation. Resuming stops the old session; the CLI may start a new one,
+    so callers must store both returned ids: agent `tq` calls find their run by the short id
+    (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id). The UUID is None when the list call after the start fails."""
     if err := isolation_error(cfg):
         raise AgentError(err)
     st = settings(cfg, db)
@@ -145,16 +146,22 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
             raise AgentError(f"agents.claude_settings.sandbox needs bwrap and socat on PATH (missing: {', '.join(missing)}); "
                              "apt install bubblewrap socat")
     if kw.get("resume"):   # a failed stop leaves the old session running: never start a second agent in its worktree
-        p = subprocess.run(["claude", "stop", kw["resume"]], capture_output=True, text=True)
-        if p.returncode != 0:
-            raise AgentError(f"claude stop {kw['resume']} failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[:200]}")
+        p = subprocess.run(["claude", "stop", kw["resume"][:8]], capture_output=True, text=True)
+        # a removed session (`claude rm`) is already gone: the real CLI exits 1 "No session matching", which is fine
+        if p.returncode != 0 and "No session matching" not in p.stderr + p.stdout:
+            raise AgentError(f"claude stop {kw['resume'][:8]} failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[:200]}")
     if len(kw["prompt"].encode()) > MAX_ARG:   # per run: two parallel PR fixes can share one folder
         f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
         f.write_text(kw["prompt"])
         kw["prompt"] = f"Read {f} and follow the instructions in it."
     p = subprocess.run(command(cfg, settings=st, **kw), cwd=cwd, env=environment(cfg, db=db, config=config),
                        capture_output=True, text=True)
-    return parse_id(p.stdout + p.stderr)
+    short = parse_id(p.stdout + p.stderr)
+    try:   # best effort: a started session is never a failed start; without the UUID a later fix starts fresh
+        uuid = next((e.get("sessionId") for e in _agent_list() if e.get("id") == short), None)
+    except AgentError:
+        uuid = None
+    return short, uuid
 
 
 def _agent_list():
@@ -206,11 +213,6 @@ def rate_limit_reset(short_id):
     return None
 
 
-def exists(short):
-    """Is the session still listed (not removed with `claude rm`)? A failed list raises AgentError."""
-    return any(e.get("id") == short for e in _agent_list())
-
-
 def full_id(short):
     sid = next((e.get("sessionId") for e in _agent_list() if e.get("id") == short), None)
     if sid is None:
@@ -218,9 +220,18 @@ def full_id(short):
     return sid
 
 
-def context_tokens(short):
+def resume_id(run):
+    """UUID to resume a run's session; runs from before runs.session_uuid look it up in `claude agents`."""
+    return run["session_uuid"] or full_id(run["session_id"])
+
+
+def resumable(uuid):
+    # ponytail: depends on Claude's transcript layout (projects/<cwd slug>/<uuid>.jsonl); a miss starts fresh
+    return any((Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects").glob(f"*/{uuid}.jsonl"))
+
+
+def context_tokens(sid):
     """Prompt size of the session's latest turn, or None if unknown. SPEC.md, "Claude Code CLI facts" -> "Context size"."""
-    sid = full_id(short)
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects"
     f = next(base.glob(f"*/{sid}.jsonl"), None)
     if f is None:
@@ -246,7 +257,7 @@ def status(session_id, sessions=None):
 
 def stop(session_id, cfg=None):
     """Stop a session. With a cfg and `agents.remove_finished` (default on), also drop it from `claude agents`;
-    the conversation stays available for `claude --resume`."""
+    the conversation stays and tq resumes it by `runs.session_uuid`."""
     subprocess.run(["claude", "stop", session_id], capture_output=True)
     if cfg is not None and cfg.get("agents", {}).get("remove_finished", True):
         subprocess.run(["claude", "rm", session_id], capture_output=True)

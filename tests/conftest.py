@@ -100,8 +100,15 @@ def fake_claude(env, monkeypatch):
                     time.sleep(0.02)
             return json.loads(p.read_text())
 
+        def transcript(self, sid):
+            """The conversation file of the session with this short id."""
+            d = env / "claude-config" / "projects" / "fake"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{sid}-0000-4000-8000-000000000000.jsonl").touch()
+
         def add(self, sid, **fields):
-            """A session tq did not start in this test (default: alive and idle)."""
+            """A session tq did not start in this test (default: alive and idle); it has a conversation."""
+            self.transcript(sid)
             home.mkdir(parents=True, exist_ok=True)
             data = self.sessions() | {sid: {"kind": "background", "pid": 1, "status": "idle"} | fields}
             (home / "sessions.json").write_text(json.dumps(data))

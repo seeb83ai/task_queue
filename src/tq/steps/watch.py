@@ -44,9 +44,9 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result IN ('running','rate_limited') AND id!=?", (task["id"], run_id)).fetchone()
         roles = ("implement", *FIX_ROLES)
         cands = [] if busy else [r[0] for r in db.execute(
-            f"SELECT session_id FROM runs WHERE task_id=? AND id!=? AND session_id IS NOT NULL "
+            f"SELECT session_uuid FROM runs WHERE task_id=? AND id!=? AND session_uuid IS NOT NULL "
             f"AND role IN ({','.join('?' * len(roles))}) ORDER BY id DESC", (task["id"], run_id, *roles))]
-        resume = next((c for c in cands if agents.exists(c)), None)   # [] is a valid answer here: all removed
+        resume = next((c for c in cands if agents.resumable(c)), None)   # None: transcript deleted, start fresh
         limit = cfg.get("agents", {}).get("resume_max_tokens", 100_000)
         if resume:
             size = agents.context_tokens(resume)
@@ -57,12 +57,12 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         wt = worktree(cfg, pr)
         model, effort = config.model(cfg, role)
         store.update_run(db, run_id, model=model)
-        sid = agents.start(
+        sid, uuid = agents.start(
             cfg, cwd=wt.parent, run_id=run_id, db=db_file(db), config=config.path(), resume=resume,
             name=f"tq#{task['id']} {role} · {pr['repo']}#{pr['number']}", model=model, effort=effort,
             prompt=render(role, task_id=task["id"], pr_url=pr["url"], branch=pr["branch"], repo=pr["repo"],
                           worktree=wt, section=section(task, pr["key"]), notes=notes(db, task["id"]), **prompt_values))
-        store.update_run(db, run_id, session_id=sid)
+        store.update_run(db, run_id, session_id=sid, session_uuid=uuid)
         return run_id
     except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
         fail_start(db, run_id, task["id"], e, cfg=cfg)
@@ -74,10 +74,10 @@ def resume_fix(db, cfg, run, message):
     pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
     task = store.get_task(db, run["task_id"])
     model, effort = config.model(cfg, run["role"])
-    sid = agents.start(cfg, cwd=worktree(cfg, pr).parent, run_id=run["id"], db=db_file(db), config=config.path(),
-                       resume=run["session_id"], name=f"tq#{task['id']} {run['role']} · {pr['repo']}#{pr['number']}",
+    sid, uuid = agents.start(cfg, cwd=worktree(cfg, pr).parent, run_id=run["id"], db=db_file(db), config=config.path(),
+                       resume=agents.resume_id(run), name=f"tq#{task['id']} {run['role']} · {pr['repo']}#{pr['number']}",
                        model=model, effort=effort, prompt=message)
-    store.update_run(db, run["id"], session_id=sid)
+    store.update_run(db, run["id"], session_id=sid, session_uuid=uuid)
     return sid
 
 

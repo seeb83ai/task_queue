@@ -34,12 +34,12 @@ def start(db, cfg, task):
         store.update_run(db, run_id, model=model)
         runs = "\n".join(f"- run {r['id']} {r['role']}: {r['result']}" for r in db.execute(
             "SELECT * FROM runs WHERE task_id=? AND role!='triage' ORDER BY id DESC LIMIT 6", (task["id"],))) or "(none)"
-        sid = agents.start(
+        sid, uuid = agents.start(
             cfg, cwd=cwd, run_id=run_id, db=db_file(db), config=config.path(),
             name=f"tq#{task['id']} triage · {task['title'][:40]}", model=model, effort=effort, tools=TOOLS,
             prompt=render("triage", task_id=task["id"], title=task["title"], state=task["state"], cause=task["cause"],
                           attempts=task["attempts"], error=untrusted(task["error"]), notes=notes(db, task["id"]), runs=runs))
-        store.update_run(db, run_id, session_id=sid)
+        store.update_run(db, run_id, session_id=sid, session_uuid=uuid)
     except Exception as e:
         store.update_run(db, run_id, result="failed")   # no second triage before `tq retry`: tell the user why
         db.execute("INSERT INTO notes (task_id, run_id, text, created_at) VALUES (?,?,?,?)",

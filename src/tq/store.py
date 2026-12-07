@@ -125,6 +125,7 @@ MIGRATIONS = [
     "ALTER TABLE prs ADD COLUMN rebases INTEGER NOT NULL DEFAULT 0; "
     "ALTER TABLE prs ADD COLUMN rebase_agents INTEGER NOT NULL DEFAULT 0; "
     "UPDATE prs SET rebase_agents=(SELECT COUNT(*) FROM runs WHERE runs.pr_id=prs.id AND runs.role='fix_rebase');",
+    "ALTER TABLE runs ADD COLUMN session_uuid TEXT;",
 ]
 
 

@@ -80,6 +80,15 @@ def test_tracker_priority_backfill(tmp_path):
     assert [r[0] for r in db.execute("SELECT tracker_priority FROM tasks ORDER BY id")] == ["P0", None]
 
 
+def test_connect_adds_runs_session_uuid_to_an_old_db(tmp_path):
+    db = store.connect(tmp_path / "t.db")
+    db.execute("ALTER TABLE runs DROP COLUMN session_uuid")
+    db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(len(store.MIGRATIONS) - 1),))
+    db.commit()
+    db = store.connect(tmp_path / "t.db")
+    assert "session_uuid" in {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+
+
 def test_concurrent_connect_migrates_once(tmp_path):
     path = tmp_path / "t.db"
     holder = sqlite3.connect(path, isolation_level=None)

@@ -128,7 +128,8 @@ def tick(db, cfg):
             continue
         free -= 1
         try:
-            store.update_run(db, run_id, session_id=start(db, cfg, store.get_task(db, task_id), run_id))
+            sid, uuid = start(db, cfg, store.get_task(db, task_id), run_id)
+            store.update_run(db, run_id, session_id=sid, session_uuid=uuid)
         except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
             fail_start(db, run_id, task_id, e, "new", cfg)
     auto_approve(db, cfg)
@@ -139,7 +140,7 @@ def resume(db, cfg, run, message):
     task = store.get_task(db, run["task_id"])
     cwd = config.session_dir(cfg, session(task["id"]))
     model, effort = config.model(cfg, "plan")
-    sid = agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=run["session_id"],
+    sid, uuid = agents.start(cfg, cwd=cwd, run_id=run["id"], db=db_file(db), config=config.path(), resume=agents.resume_id(run),
                  name=f"tq#{task['id']} plan · {task['title'][:40]}", model=model, effort=effort, prompt=message)
-    store.update_run(db, run["id"], session_id=sid)
+    store.update_run(db, run["id"], session_id=sid, session_uuid=uuid)
     return sid

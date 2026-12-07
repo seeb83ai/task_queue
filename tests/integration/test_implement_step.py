@@ -164,6 +164,9 @@ def test_red_checks_resume_stores_new_session_and_stops_old(env, setup, fake_cla
     new = next(k for k, s in fake_claude.sessions().items() if s.get("status") == "busy")
     run = db.execute("SELECT * FROM runs WHERE task_id=?", (tid,)).fetchone()
     assert new != old and run["session_id"] == new
+    assert run["session_uuid"] == f"{new}-0000-4000-8000-000000000000"
+    stored = f"{old}-0000-4000-8000-000000000000"
+    assert any(c["argv"][c["argv"].index("--resume") + 1] == stored for c in fake_claude.calls() if "--resume" in c["argv"])
     assert "pid" not in fake_claude.sessions()[old]
     argvs = [c["argv"] for c in fake_claude.calls()]
     assert argvs.index(["stop", old]) < next(i for i, a in enumerate(argvs) if "--resume" in a)
@@ -375,7 +378,7 @@ def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
     for n in (1, 2):
         tid = store.add_task(db, title=f"T{n}", source="user", state="implementing", plan_md=PLAN)
         db.execute("INSERT INTO prs (task_id, key, repo, branch, state) VALUES (?, 'api', 'api', ?, 'draft')", (tid, f"tq/t{tid}"))
-        db.execute("INSERT INTO runs (task_id, role, result, attempts, session_id, started_at, ended_at) VALUES (?, 'implement', 'done', 0, ?, '2024-01-01T00:00:00+00:00', '2024-01-01T00:00:00+00:00')", (tid, f"old{n}"))
+        db.execute("INSERT INTO runs (task_id, role, result, attempts, session_id, session_uuid, started_at, ended_at) VALUES (?, 'implement', 'done', 0, ?, ?, '2024-01-01T00:00:00+00:00', '2024-01-01T00:00:00+00:00')", (tid, f"old{n}", f"old{n}-uuid"))
         ids.append(tid)
     monkeypatch.setattr(implement, "run_checks", lambda *a: "red")
     monkeypatch.setattr(implement, "worktrees", lambda *a: ["/tmp"])
@@ -384,9 +387,9 @@ def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
 
     def start(*a, **kw):
         calls.append(kw["resume"])
-        if kw["resume"] == "old1":
+        if kw["resume"] == "old1-uuid":
             raise agents.AgentError("claude stop failed")
-        return "new2"
+        return "new2", "new2-uuid"
     monkeypatch.setattr(agents, "start", start)
     implement.tick(db, cfg)
     run = lambda t: db.execute("SELECT result, attempts, session_id FROM runs WHERE task_id=?", (t,)).fetchone()
@@ -395,7 +398,7 @@ def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
     err = store.get_task(db, ids[0])["error"]
     assert "finish" in err and "claude stop failed" in err
     implement.tick(db, cfg)
-    assert calls.count("old1") == 1
+    assert calls.count("old1-uuid") == 1
 
 
 def test_cancel_between_push_and_transition_closes_new_prs(env, setup, fake_claude, monkeypatch):

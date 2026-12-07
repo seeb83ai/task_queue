@@ -201,11 +201,11 @@ def resume(db, cfg, run, message):
     """Resume the implement session with a message; stores and returns the new session id."""
     task = store.get_task(db, run["task_id"])
     model, effort = config.model(cfg, "implement")
-    sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, task_prs(db, task["id"]))[0]),
+    sid, uuid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, task_prs(db, task["id"]))[0]),
                        run_id=run["id"], db=db_file(db), config=config.path(),
                        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
-                       resume=run["session_id"], prompt=message)
-    store.update_run(db, run["id"], session_id=sid)
+                       resume=agents.resume_id(run), prompt=message)
+    store.update_run(db, run["id"], session_id=sid, session_uuid=uuid)
     return sid
 
 
@@ -239,6 +239,7 @@ def tick(db, cfg):
         try:
             task = store.get_task(db, task_id)
             emit(db, cfg, task, "in_progress")
-            store.update_run(db, run_id, session_id=start(db, cfg, task, run_id))
+            sid, uuid = start(db, cfg, task, run_id)
+            store.update_run(db, run_id, session_id=sid, session_uuid=uuid)
         except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
             fail_start(db, run_id, task_id, e, "approved", cfg)
