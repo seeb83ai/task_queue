@@ -56,8 +56,10 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
     Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
     agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
-    if kw.get("resume"):
-        stop(kw["resume"])
+    if kw.get("resume"):   # a failed stop leaves the old session running: never start a second agent in its worktree
+        p = subprocess.run(["claude", "stop", kw["resume"]], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AgentError(f"claude stop {kw['resume']} failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[:200]}")
     if len(kw["prompt"].encode()) > MAX_ARG:   # per run: two parallel PR fixes can share one folder
         f = Path(cwd).resolve() / f".tq-prompt-{run_id}.md"
         f.write_text(kw["prompt"])

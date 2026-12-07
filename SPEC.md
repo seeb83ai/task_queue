@@ -403,7 +403,7 @@ of the process that ran `claude --bg`. Consequences:
 - `--resume` starts a NEW session (probe 2026-12-07, Claude Code v2.1.337). It has a new short id and a new `sessionId` UUID, and keeps the full earlier conversation.
   The CLI prints `note: session <old> is already running in the background, so this started a copy as <new>. ...` before `backgrounded · <new> · <name>`.
 - The old session stays in `claude agents --json --all` with its `sessionId` and without `pid` once stopped. Without a stop it stays alive and idle.
-- **Rule:** `agents.start(resume=X)` runs `claude stop X` first. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned id as the run's `session_id`.
+- **Rule:** `agents.start(resume=X)` runs `claude stop X` first. A nonzero exit of that `claude stop` raises `AgentError`, and no new session starts. `claude stop` exits 0 for a session that is already stopped. Other stops and `claude rm` stay best-effort. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned id as the run's `session_id`.
 - A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
 - A nonzero exit of `claude agents --json --all` raises `AgentError` with the exit code and stderr. It never reads as "no session" or "session removed".
 
