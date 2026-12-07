@@ -183,7 +183,7 @@ tq repo add <path> | tq repo list
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
-In agent context (`TQ_RUN_ID` set, or `.tq-run` in the current folder or a parent) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`.
+In agent context (`TQ_RUN_ID` set, or `.tq-run` in the current folder or a parent) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
 
 Agent commands (`TQ_RUN_ID` identifies the run, the task and the PR, so no ids are needed):
 ```
@@ -249,7 +249,7 @@ def usage() -> Usage | None
 
 ## 8. Prompts
 
-The templates in `prompts/` are filled with the task id, the ticket ref and url, the plan sections, the notes (chronological), the worktree paths and the `tq` commands the role may use. Fixed rules in every prompt: work only in the given worktrees, commit and never push, call `tq done` at the end, write decisions with `tq note`, and send improvement ideas outside the scope with `tq add --proposed`.
+The templates in `prompts/` are filled with the task id, the ticket ref and url, the plan sections, the notes (chronological), the worktree paths and the `tq` commands the role may use. Fixed rules in every prompt: work only in the given worktrees, commit and never push, call `tq done` at the end, write decisions with `tq note`, and send improvement ideas outside the scope with `tq add --proposed`: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader (WHY, then WHAT). The CLI rejects an agent proposal without a description line.
 
 - `plan`: research first (code, CLAUDE.md, ticket, linked tickets, notes), then ask only unresolved questions. `full` uses the grill-me approach. Produce the plan file in the format of §5 and run `tq plan submit` until it is valid. Sizing rule: 1–2 hours per task, otherwise subtasks.
 - `implement`: implement the plan sections of this task in all worktrees, TDD, and run the checks before `tq done`.

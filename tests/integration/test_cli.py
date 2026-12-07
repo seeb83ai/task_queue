@@ -222,12 +222,23 @@ def test_tq_run_file_makes_agent_context(env, cfg, capsys, monkeypatch):
 
 def test_agent_add_is_always_proposed(env, capsys, monkeypatch):
     _, run_id = agent_setup(env, monkeypatch)
-    assert cli.main(["add", "Idea"]) == 0
-    assert cli.main(["add", "Other", "--source", "user"]) == 0
+    assert cli.main(["add", "Idea\n\nWhy. What."]) == 0
+    assert cli.main(["add", "Other\n\nWhy. What.", "--source", "user"]) == 0
     capsys.readouterr()
     tasks = json.loads(run(capsys, "list", "--json")[1])[1:]
     assert [(t["title"], t["state"], t["source"]) for t in tasks] == [
         ("Idea", "proposed", f"agent:{run_id}"), ("Other", "proposed", f"agent:{run_id}")]
+
+
+def test_agent_add_needs_description(env, capsys, monkeypatch):
+    db, _ = agent_setup(env, monkeypatch)
+    n = db.execute("SELECT count(*) FROM tasks").fetchone()[0]
+    assert cli.main(["add", "Idea"]) == 1
+    assert "description" in capsys.readouterr().err
+    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == n
+    assert cli.main(["add", "Idea\n\nWhy it matters. What to change."]) == 0
+    t = db.execute("SELECT title, state FROM tasks ORDER BY id DESC").fetchone()
+    assert tuple(t) == ("Idea", "proposed")
 
 
 def test_agent_commands_still_work(env, cfg, capsys, monkeypatch):
@@ -237,7 +248,7 @@ def test_agent_commands_still_work(env, cfg, capsys, monkeypatch):
     assert db.execute("SELECT text FROM notes").fetchone()[0] == "hello"
     assert cli.main(["done"]) == 0
     assert store.get_run(db, run_id)["result"] == "done"
-    assert cli.main(["add", "Idea", "--proposed"]) == 0
+    assert cli.main(["add", "Idea\n\nWhy. What.", "--proposed"]) == 0
     assert cli.main(["list"]) == 0 and cli.main(["show", "1"]) == 0 and cli.main(["repo", "list"]) == 0
     assert cli.main(["pr", "reply", "1", "x"]) == 1
     err = capsys.readouterr().err
