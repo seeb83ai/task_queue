@@ -135,6 +135,47 @@ def test_merge_error_needs_user_and_is_not_retried(setup, monkeypatch):
     assert "merge refused" in store.get_task(db, tid)["attention"] and len(calls) == 1
 
 
+@pytest.mark.parametrize("status", [405, 409])
+def test_not_mergeable_right_now_goes_back_to_polling(setup, monkeypatch, status):
+    """GitHub answers 405/409 when the PR conflicts or is behind. That is not a task error:
+    the watcher must see the PR again to rebase it (it skips tasks with attention)."""
+    import httpx
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Conflicting")
+    def refuse(self, *a):
+        raise httpx.HTTPStatusError("refused", request=httpx.Request("PUT", "http://x"), response=httpx.Response(status))
+    monkeypatch.setattr(type(fake), "merge", refuse)
+    merge.tick(db, cfg)
+    assert store.get_task(db, tid)["attention"] is None
+    assert store.list_table(db, "prs")[0]["state"] == "ready"
+
+
+def refusing(monkeypatch, fake, status):
+    import httpx
+    def refuse(self, *a):
+        raise httpx.HTTPStatusError("refused", request=httpx.Request("PUT", "http://x"), response=httpx.Response(status))
+    monkeypatch.setattr(type(fake), "merge", refuse)
+
+
+def test_permanent_refusal_needs_user_after_a_few_rounds(setup, monkeypatch):
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Never mergeable")
+    refusing(monkeypatch, fake, 405)
+    for _ in range(merge.REFUSALS):
+        assert store.get_task(db, tid)["attention"] is None
+        merge.tick(db, cfg)
+        db.execute("UPDATE prs SET state='mergeable'")      # the watcher still thinks it is mergeable
+    assert "refused" in store.get_task(db, tid)["attention"]
+
+
+def test_other_http_errors_need_user_at_once(setup, monkeypatch):
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Server error")
+    refusing(monkeypatch, fake, 500)
+    merge.tick(db, cfg)
+    assert "refused" in store.get_task(db, tid)["attention"]
+
+
 def test_cancelled_task_is_not_merged(setup):
     from tq import actions
     db, cfg, fake, task_with_pr = setup
