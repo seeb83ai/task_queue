@@ -59,7 +59,7 @@ def cleanup(db, cfg):
             path = worktree_path(cfg, name, task["id"])
             if path.exists():
                 if run["session_id"]:
-                    agents.stop(run["session_id"])
+                    agents.stop(run["session_id"], cfg)
                 git.remove(repo["path"], path)
         shutil.rmtree(config.session_dir(cfg, session(task["id"])), ignore_errors=True)
 
@@ -77,9 +77,12 @@ def plan_without_agent(db, cfg):
 
 
 def auto_approve(db, cfg):
-    if not cfg.get("workflow", {}).get("auto_approve_plans"):
-        return
-    for (task_id,) in db.execute("SELECT id FROM tasks WHERE state='planned' AND attention IS NULL").fetchall():
+    default = cfg.get("workflow", {}).get("auto_approve_plans", False)
+    for task_id, repo in db.execute("SELECT id, repo FROM tasks WHERE state='planned' AND attention IS NULL").fetchall():
+        # a repo setting overrides the global one; tasks without a repo use the global one
+        setting = config.repos(cfg).get(repo, {}).get("auto_approve_plans")
+        if not (default if setting is None else setting):
+            continue
         try:
             actions.approve(db, cfg, task_id)
         except Exception as e:  # noqa: BLE001 – show it, the user approves by hand

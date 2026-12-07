@@ -42,6 +42,9 @@ elif args[:1] == ["agents"]:
 elif args[:1] == ["stop"]:
     update(lambda d: [d[args[1]].pop(k, None) for k in ("status", "pid")])
     print(f"stopped {args[1]}")
+elif args[:1] == ["rm"]:                      # drop the session from the overview
+    update(lambda d: d.pop(args[1], None))
+    print(f"removed {args[1]}")
 elif "-p" in args:                           # print mode: one structured answer
     if os.environ.get("FAKE_CLAUDE_FAIL"):
         print(json.dumps({"is_error": True, "result": os.environ["FAKE_CLAUDE_FAIL"]}))

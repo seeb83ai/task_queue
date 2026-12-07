@@ -101,7 +101,7 @@ def finish(db, cfg, run):
         store.transition(db, task["id"], "in_review")
         emit(db, cfg, task, "in_review")
         store.update_run(db, run["id"], result="stopped")
-        agents.stop(run["session_id"])
+        agents.stop(run["session_id"], cfg)
         return
     retries = cfg.get("workflow", {}).get("check_retries", 3)
     if run["attempts"] >= retries:

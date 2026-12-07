@@ -79,6 +79,15 @@ def list_sessions():
         raise AgentError(f"claude agents --json: {p.stdout[:200]} {p.stderr[:200]}") from e
 
 
+def exists(short):
+    """Is the session still listed (not removed with `claude rm`)?"""
+    p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
+    try:
+        return any(e.get("id") == short for e in json.loads(p.stdout))
+    except json.JSONDecodeError:
+        return False
+
+
 def full_id(short):
     p = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True)
     try:
@@ -91,8 +100,12 @@ def status(session_id, sessions=None):
     return (sessions if sessions is not None else list_sessions()).get(session_id, "unknown")
 
 
-def stop(session_id):
+def stop(session_id, cfg=None):
+    """Stop a session. With a cfg and `agents.remove_finished` (default on), also drop it from `claude agents`;
+    the conversation stays available for `claude --resume`."""
     subprocess.run(["claude", "stop", session_id], capture_output=True)
+    if cfg is not None and cfg.get("agents", {}).get("remove_finished", True):
+        subprocess.run(["claude", "rm", session_id], capture_output=True)
 
 
 def ask(cfg, *, cwd, prompt, schema, model, effort):
