@@ -1,4 +1,6 @@
 import json
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from tq import agents
@@ -224,3 +226,35 @@ def test_context_tokens_unknown_without_transcript_or_usage(tmp_path, monkeypatc
     assert agents.context_tokens("ab12") is None
     _transcript(tmp_path, [json.dumps({"type": "assistant", "message": {}})])
     assert agents.context_tokens("ab12") is None
+
+
+def transcript(tmp_path, monkeypatch, *lines):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    d = tmp_path / "projects" / "-x"
+    d.mkdir(parents=True)
+    (d / "abcd1234-0000-4000-8000-000000000000.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def limit_line(**info):
+    return json.dumps({"type": "assistant", "error": "rate_limit", "apiError": "usage_limit_reached",
+                       "apiErrorParams": {"rate_limit_info": info}})
+
+
+NORMAL = json.dumps({"type": "assistant", "message": {"content": []}})
+
+
+def test_rate_limit_reset_is_resets_at(tmp_path, monkeypatch):
+    transcript(tmp_path, monkeypatch, NORMAL, limit_line(resetsAt=1794723000), "not json {")
+    assert agents.rate_limit_reset("abcd1234") == "2026-11-15T06:10:00+00:00"
+
+
+def test_rate_limit_reset_without_resets_at_is_in_15_minutes(tmp_path, monkeypatch):
+    transcript(tmp_path, monkeypatch, limit_line(status="rejected"))
+    got = datetime.fromisoformat(agents.rate_limit_reset("abcd1234"))
+    assert abs(got - datetime.now(UTC) - timedelta(minutes=15)) < timedelta(seconds=10)
+
+
+def test_rate_limit_reset_none_when_work_went_on_or_no_transcript(tmp_path, monkeypatch):
+    transcript(tmp_path, monkeypatch, limit_line(resetsAt=1794723000), NORMAL)
+    assert agents.rate_limit_reset("abcd1234") is None
+    assert agents.rate_limit_reset("ffffffff") is None

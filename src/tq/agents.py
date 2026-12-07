@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tq import config as tqconfig
@@ -120,6 +121,36 @@ def list_sessions():
     if not entries:   # only called while runs are running, so [] = the background service does not answer
         raise AgentError("claude agents --json: empty list")
     return {e["id"]: map_status(e) for e in entries if "id" in e}
+
+
+def rate_limit_reset(short_id):
+    """ISO UTC reset time when the last assistant line of the session transcript is a rate-limit error, else None.
+    Signal and format: SPEC.md, "Rate limit signal"."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "projects"
+    try:
+        path = next(root.glob(f"*/{short_id[:8]}-*.jsonl"), None)
+        if path is None:
+            return None
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 256 * 1024))
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or line.get("type") != "assistant":
+            continue
+        if line.get("apiError") != "usage_limit_reached" and line.get("error") != "rate_limit":
+            return None
+        info = (line.get("apiErrorParams") or {}).get("rate_limit_info") or line.get("quotaLimits") or {}
+        at = info.get("resetsAt") if isinstance(info, dict) else None
+        when = datetime.fromtimestamp(at, UTC) if isinstance(at, (int, float)) else datetime.now(UTC) + timedelta(minutes=15)
+        return when.isoformat(timespec="seconds")
+    return None
 
 
 def exists(short):

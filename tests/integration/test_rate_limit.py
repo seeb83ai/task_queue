@@ -46,8 +46,16 @@ def setup(env, cfg):
     return db, cfg, tid, Fake("fake", cfg["instances"]["fake"])
 
 
-def limited(db, cfg, fake_claude, monkeypatch, exit=False):
-    """An implement run whose session stopped without `tq done` while usage is at 100 %."""
+def epoch(minutes):
+    return int((datetime.now(UTC) + timedelta(minutes=minutes)).timestamp())
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds")
+
+
+def limited(db, cfg, fake_claude, monkeypatch, exit=False, resets_at=None):
+    """An implement run whose session stopped without `tq done`, its transcript ending in a rate-limit error."""
     fake_claude.behave("true" if not exit else "sleep 5")
     implement.tick(db, cfg)
     [run] = store.running_runs(db, "implement")
@@ -55,19 +63,19 @@ def limited(db, cfg, fake_claude, monkeypatch, exit=False):
         fake_claude.exit(run["session_id"])
     else:
         fake_claude.wait_idle()
-    set_usage(monkeypatch, 100)
+    fake_claude.rate_limit(run["session_id"], resets_at or epoch(60))
     implement.tick(db, cfg)
     run = store.get_run(db, run["id"])
     assert run["result"] == "rate_limited"
     return run
 
 
-def test_idle_session_at_full_usage_is_rate_limited(setup, fake_claude, monkeypatch):
+def test_idle_session_with_rate_limit_error_is_rate_limited(setup, fake_claude, monkeypatch):
     db, cfg, tid, _ = setup
-    run = limited(db, cfg, fake_claude, monkeypatch)
+    resets = epoch(60)
+    run = limited(db, cfg, fake_claude, monkeypatch, resets_at=resets)
     assert run["result"] == "rate_limited"
-    until = datetime.fromisoformat(store.get_meta(db, "rate_limited_until"))
-    assert abs((until - datetime.now(UTC)) - timedelta(minutes=15)) < timedelta(seconds=10)
+    assert store.get_meta(db, "rate_limited_until") == iso(resets)
     task = store.get_task(db, tid)
     assert (task["state"], task["attention"]) == ("implementing", None)
 
@@ -78,7 +86,7 @@ def test_idle_session_at_full_usage_is_rate_limited(setup, fake_claude, monkeypa
     assert len(bg_calls(fake_claude)) == started
 
 
-def test_exited_session_at_full_usage_is_rate_limited_not_failed(setup, fake_claude, monkeypatch):
+def test_exited_session_with_rate_limit_error_is_rate_limited_not_failed(setup, fake_claude, monkeypatch):
     db, cfg, tid, _ = setup
     run = limited(db, cfg, fake_claude, monkeypatch, exit=True)
     assert run["result"] == "rate_limited"
@@ -86,16 +94,27 @@ def test_exited_session_at_full_usage_is_rate_limited_not_failed(setup, fake_cla
     assert (task["state"], task["attention"]) == ("implementing", None)
 
 
-def test_idle_session_below_full_usage_waits_for_user(setup, fake_claude, monkeypatch):
+def test_idle_session_without_rate_limit_error_waits_for_user_even_at_full_usage(setup, fake_claude, monkeypatch):
     db, cfg, tid, _ = setup
     fake_claude.behave("true")
     implement.tick(db, cfg)
     fake_claude.wait_idle()
-    set_usage(monkeypatch, 95)
+    set_usage(monkeypatch, 100)
     implement.tick(db, cfg)
     [run] = store.running_runs(db, "implement")
     assert store.get_task(db, tid)["attention"] == WAITING + run["session_id"]
     assert store.get_meta(db, "rate_limited_until") is None
+
+
+def test_second_rate_limit_never_moves_the_pause_back(setup, fake_claude, monkeypatch):
+    db, cfg, tid, _ = setup
+    resets = epoch(120)
+    run = limited(db, cfg, fake_claude, monkeypatch, exit=True, resets_at=resets)
+    store.update_run(db, run["id"], result="running", ended_at=None)
+    fake_claude.rate_limit(run["session_id"], epoch(30))
+    implement.tick(db, cfg)
+    assert store.get_run(db, run["id"])["result"] == "rate_limited"
+    assert store.get_meta(db, "rate_limited_until") == iso(resets)
 
 
 def test_resume_after_the_pause(setup, fake_claude, monkeypatch):
@@ -144,7 +163,7 @@ def test_rate_limits_are_no_failures(setup, fake_claude, monkeypatch):
         resumed = store.get_run(db, run["id"])
         assert resumed["result"] == "running"         # the run cap of 1 does not stop the resume
         fake_claude.exit(resumed["session_id"])
-        set_usage(monkeypatch, 100)
+        fake_claude.rate_limit(resumed["session_id"], epoch(60))
         implement.tick(db, cfg)
         assert store.get_run(db, run["id"])["result"] == "rate_limited"
     task = store.get_task(db, tid)
