@@ -245,3 +245,18 @@ def test_fix_run_honours_task_cap(setup, fake_claude):
     fake.set_pr(1, ci="red", log="boom")
     watch.tick(db, cfg)
     assert not [r for r in store.list_table(db, "runs") if r["role"] == "fix_ci"]
+
+
+def test_stale_platform_sha_after_push_is_ignored(setup, fake_claude, repo):
+    db, cfg, tid, pr, fake, _ = setup
+    real = sh("rev-parse", f"origin/{BRANCH}", cwd=repo)
+    db.execute("UPDATE prs SET head_sha=?", (real,))
+    fake.set_pr(1, ci="red", sha="old", log="boom")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["head_sha"] == real
+    assert store.running_runs(db) == []
+    assert not [c for c in fake_claude.calls() if "--bg" in c["argv"]]
+    fake.set_pr(1, sha=real, ci="green")
+    watch.tick(db, cfg)
+    assert store.list_table(db, "prs")[0]["state"] == "ready"
+    assert fake.prs()[0]["draft"] is False

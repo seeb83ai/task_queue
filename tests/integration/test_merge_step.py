@@ -75,15 +75,17 @@ def test_native_merge_is_requested_once(setup):
     assert store.get_task(db, tid)["state"] == "mergeable"
 
 
-def test_native_merge_is_requested_again_after_push(setup):
+def test_native_merge_is_requested_again_after_push(setup, repo):
     db, cfg, fake, task_with_pr = setup
     cfg["instances"]["fake"]["merge_via"] = "native"
-    task_with_pr("Native")
+    _, wt = task_with_pr("Native")
     old = store.list_table(db, "prs")[0]["head_sha"]
     merge.tick(db, cfg)
     assert fake.prs()[0]["merge_requested"]["sha"] == old
     assert store.list_table(db, "prs")[0]["merge_requested_at"]
-    new = "b" * 40
+    sh("commit", "--allow-empty", "-qm", "human push", cwd=wt)      # a real push: origin moves past head_sha
+    new = sh("rev-parse", "HEAD", cwd=wt)
+    git.push(repo, wt, store.list_table(db, "prs")[0]["branch"])
     fake.set_pr(1, sha=new, merge_requested=None)             # push: platform cancels auto-merge
     watch.tick(db, cfg)
     row = store.list_table(db, "prs")[0]
