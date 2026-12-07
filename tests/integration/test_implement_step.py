@@ -201,8 +201,10 @@ def test_checks_run_without_secrets_and_stdin(env, setup, fake_claude, monkeypat
     assert store.get_task(db, tid)["state"] == "in_review"
 
 
-LEAK_CHECK = ('! cat ~/.git-credentials ~/.config/gh/hosts.yml "$TQ_CFG_DIR/env" 2>/dev/null | grep -q secret '
-              '&& ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa secret && test -f ok.txt && touch written')
+CANARY = "tq-leak-canary-5b1e9d"
+
+LEAK_CHECK = ('! cat ~/.git-credentials ~/.config/gh/hosts.yml "$TQ_CFG_DIR/env" 2>/dev/null | grep -q ' + CANARY + ' '
+              '&& ! cat /proc/[0-9]*/environ 2>/dev/null | grep -qa ' + CANARY + ' && test -f ok.txt && touch written')
 
 
 @pytest.mark.parametrize("sandboxed", [True, False])
@@ -211,10 +213,10 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
     home = env / "home"
     (home / ".config/gh").mkdir(parents=True)
     for f in (home / ".git-credentials", home / ".config/gh/hosts.yml", env / "env"):
-        f.write_text("secret")
+        f.write_text(CANARY)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("TQ_CFG_DIR", str(env))
-    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    monkeypatch.setenv("GITHUB_TOKEN", CANARY)
     cfg["workflow"]["check_sandbox"] = sandboxed
     cfg["repos"][0]["checks"] = [LEAK_CHECK]
     fake_claude.behave(COMMIT_OK)
@@ -224,7 +226,7 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
     # without the sandbox the check must fail: that proves the check detects the leak
     assert (store.get_task(db, tid)["state"] == "in_review") == sandboxed
     if sandboxed:
-        assert (home / ".git-credentials").read_text() == "secret"
+        assert (home / ".git-credentials").read_text() == CANARY
         assert (next((env / "wt").rglob("written"), None)) is not None
 
 
