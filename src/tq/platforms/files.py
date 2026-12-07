@@ -22,7 +22,10 @@ class Files:
         self.inst_user, self.auto_import = inst.get("user"), inst.get("import", False)
 
     def _path(self, ref):
-        return self.dir / f"{ref.removeprefix('file:')}.md"
+        path = self.dir / f"{ref.removeprefix('file:')}.md"
+        if not path.resolve().is_relative_to(self.dir.resolve()):
+            raise LookupError(f"ticket {ref} is outside {self.dir}")
+        return path
 
     def _read(self, path):
         m = re.match(r"---\n(.*?)\n---\n?(.*)", path.read_text(), re.S)
