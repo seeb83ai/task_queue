@@ -106,7 +106,9 @@ def finish(db, cfg, run):
     retries = cfg.get("workflow", {}).get("check_retries", 3)
     if run["attempts"] >= retries:
         store.update_run(db, run["id"], result="failed")
+        store.transition(db, task["id"], "approved")     # attention blocks the claim until `tq retry`
         store.update_task(db, task["id"], attention=f"checks failed {retries + 1}x: {failure[:300]}")
+        agents.stop(run["session_id"])
         return
     store.update_run(db, run["id"], result="running", ended_at=None, attempts=run["attempts"] + 1)
     model, effort = config.model(cfg, "implement")
