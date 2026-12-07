@@ -140,6 +140,8 @@ def reply(db, comment_id, text):
     run = current_run(db)
     if not run["pr_id"]:
         raise Invalid("tq pr reply only works in a PR fix session")
+    if comment_id not in json.loads(run["comment_ids"] or "[]"):
+        raise Invalid(f"comment {comment_id!r} is not one of the comments given to this run")
     db.execute("INSERT INTO replies (pr_id, run_id, comment_id, text) VALUES (?,?,?,?)",
                (run["pr_id"], run["id"], comment_id, text))
 

@@ -167,6 +167,8 @@ class GitHub:
         return "\n\n".join(parts)
 
     def reply(self, project, number, comment_id, text):
+        if not re.fullmatch(r"[ir]:\d+", comment_id):
+            raise platforms.PlatformError(f"invalid GitHub comment id {comment_id!r}")
         kind, cid = comment_id.split(":", 1)
         if kind == "r":
             return "r:" + str(self._send("POST", f"/repos/{project}/pulls/{number}/comments/{cid}/replies",

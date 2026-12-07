@@ -4,6 +4,7 @@ import pytest
 import respx
 
 from tq import platforms
+from tq.platforms import PlatformError
 from tq.platforms.gitlab import GitLab
 
 P = "group%2Fapi"
@@ -130,6 +131,14 @@ def test_ci_log_reply_merge(gl):
     assert json.loads(mg.calls[0].request.content) == {"squash": True, "auto_merge": True,
                                                        "merge_when_pipeline_succeeds": True}
     assert json.loads(mg.calls[1].request.content) == {"squash": False}
+
+
+@pytest.mark.parametrize("cid", ["d:../../x:1", "d:d2:2/../x", "d:D2:2", "r:5"])
+def test_reply_rejects_bad_id(gl, cid):
+    g, m = gl
+    with pytest.raises(PlatformError):
+        g.reply("group/api", 3, cid, "x")
+    assert m.calls.call_count == 0
 
 
 def test_resolve_self_hosted_refs():

@@ -86,6 +86,20 @@ def test_pr_reply_needs_pr_run(env, capsys, monkeypatch):
     assert cli.main(["pr", "reply", "r:1", "hi"]) == 1
 
 
+def test_pr_reply_rejects_unknown_comment(env, capsys, monkeypatch):
+    from tq import store
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="in_review")
+    pr_id = db.execute("INSERT INTO prs (task_id, repo, number, url, branch, key) VALUES (?, 'api', 1, 'u', 'b', 'k')",
+                       (tid,)).lastrowid
+    run = store.start_pr_run(db, tid, pr_id, "fix_review")
+    store.update_run(db, run, comment_ids='["r:1"]')
+    monkeypatch.setenv("TQ_RUN_ID", str(run))
+    assert cli.main(["pr", "reply", "r:2", "hi"]) == 1
+    assert "r:2" in capsys.readouterr().err
+    assert db.execute("SELECT count(*) FROM replies").fetchone()[0] == 0
+
+
 def test_install_service(env, capsys, monkeypatch):
     monkeypatch.setenv("HOME", str(env))
     assert cli.main(["install-service"]) == 0

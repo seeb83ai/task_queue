@@ -102,6 +102,7 @@ MIGRATIONS = [
       PRIMARY KEY (kind, item_id)
     );
     """,
+    "ALTER TABLE runs ADD COLUMN comment_ids TEXT;",
 ]
 
 
