@@ -380,3 +380,41 @@ def test_stale_platform_sha_after_push_is_ignored(setup, fake_claude, repo):
     watch.tick(db, cfg)
     assert store.list_table(db, "prs")[0]["state"] == "ready"
     assert fake.prs()[0]["draft"] is False
+
+
+def _pr_row(db, pr):
+    return dict(db.execute("SELECT * FROM prs WHERE id=?", (pr,)).fetchone())
+
+
+def test_poll_keeps_existing_attention(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    store.update_task(db, tid, attention="x")
+    fake.set_pr(1, ci="red")
+    watch.poll(db, cfg, _pr_row(db, pr))
+    assert store.running_runs(db) == [] and store.list_table(db, "runs") == []
+    assert bg_calls(fake_claude) == []
+    assert store.get_task(db, tid)["attention"] == "x"
+
+
+def test_poll_with_attention_still_sees_merge(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    store.update_task(db, tid, attention="x")
+    fake.set_pr(1, state="merged")
+    watch.poll(db, cfg, _pr_row(db, pr))
+    assert store.list_table(db, "prs")[0]["state"] == "merged"
+
+
+def test_failed_start_stops_other_prs_of_task_in_same_tick(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    number, url = fake.open_pr("acme/api", "tq/never-pushed", "main", "Ghost", "x", draft=True)
+    ghost = db.execute("INSERT INTO prs (task_id, key, repo, branch, number, url, state) VALUES (?, 'ghost', 'api', 'tq/never-pushed', ?, ?, 'draft')",
+                       (tid, number, url)).lastrowid
+    db.execute("UPDATE prs SET id=100 WHERE id=?", (pr,))
+    fake.set_pr(number, ci="red", log="boom")
+    fake.set_pr(1, ci="red")
+    watch.tick(db, cfg)
+    runs = store.list_table(db, "runs")
+    assert [(r["pr_id"], r["result"]) for r in runs] == [(ghost, "failed")]
+    assert bg_calls(fake_claude) == []
+    att = store.get_task(db, tid)["attention"]
+    assert att and "fix rounds" not in att and "no CI" not in att

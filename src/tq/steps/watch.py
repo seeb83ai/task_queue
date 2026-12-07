@@ -128,6 +128,9 @@ def poll(db, cfg, pr):
         db.execute("UPDATE prs SET head_sha_at=? WHERE id=?", (pr["head_sha_at"], pr["id"]))
     st = dataclasses.replace(st, ci=effective_ci(st.ci, pr, cfg))
     db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
+    task = store.get_task(db, pr["task_id"])
+    if task["attention"] or task["paused"]:             # set earlier in this tick, or called from sync.merged_now
+        return
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result IN ('running','rate_limited')", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
