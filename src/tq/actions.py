@@ -53,6 +53,10 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
         t = tracker.fetch(ref)
     except LookupError as e:
         raise NotFound(str(e)) from e
+    gated = state == "new" and source != "user" \
+        and t.author not in platforms.trusted_authors(cfg["instances"][instance], tracker)
+    if gated:   # only the user's own `tq add <ref>` may start the plan agent on a stranger's ticket
+        state = "proposed"
     attention = None
     if repo is None and hasattr(tracker, "repo_for"):
         repo = tracker.repo_for(ref)
@@ -61,6 +65,8 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
     tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
                          priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash,
                          kind="epic" if t.is_epic else "task")
+    if gated:
+        note(db, f"imported as proposed: author {t.author} is not a trusted author", task_id=tid)
     link(db, cfg, store.get_task(db, tid), t)
     return tid
 
@@ -148,10 +154,11 @@ def reply(db, comment_id, text):
                (run["pr_id"], run["id"], comment_id, text))
 
 
-def note(db, text, task_id=None):
+def note(db, text, task_id=None, untrusted=False):
+    """untrusted: shown to the user, never given to agents (common.notes skips it)."""
     run = None if task_id else current_run(db)
-    db.execute("INSERT INTO notes (task_id, run_id, text, created_at) VALUES (?,?,?,?)",
-               (task_id or run["task_id"], run and run["id"], text, store.now()))
+    db.execute("INSERT INTO notes (task_id, run_id, text, created_at, untrusted) VALUES (?,?,?,?,?)",
+               (task_id or run["task_id"], run and run["id"], text, store.now(), int(untrusted)))
 
 
 def details(db, task_id):

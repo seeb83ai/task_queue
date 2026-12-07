@@ -67,7 +67,7 @@ class Jira:
 
     def fetch(self, ref):
         r = self.http.get(f"/issue/{ref}", params={"fields": "summary,description,status,priority,assignee,parent,"
-                                                             "subtasks,issuelinks,issuetype,comment"})
+                                                             "subtasks,issuelinks,issuetype,comment,creator"})
         if r.status_code == 404:
             raise LookupError(f"issue {ref} not found")
         r.raise_for_status()
@@ -76,16 +76,18 @@ class Jira:
         children = [s["key"] for s in f.get("subtasks") or []]
         children += [k for k in self._search(f'parent = "{ref}"') if k not in children]
         assignee = f.get("assignee") or {}
+        uid = "accountId" if self.cloud else "name"   # ids, never displayName: trust checks compare them with me()
         return Ticket(
             ref=ref, instance=self.name, title=f["summary"], body=self._text(f.get("description")),
             status=f["status"]["name"], closed=f["status"].get("statusCategory", {}).get("key") == "done",
             priority=self.inst.get("priorities", {}).get((f.get("priority") or {}).get("name")),
-            assignee=assignee.get("accountId" if self.cloud else "name"),
+            assignee=assignee.get(uid), author=(f.get("creator") or {}).get(uid),
             url=f"{self.inst['url'].rstrip('/')}/browse/{ref}", parent=(f.get("parent") or {}).get("key"),
             children=children, is_epic=is_epic,
             blocked_by=[lk["inwardIssue"]["key"] for lk in f.get("issuelinks") or []
                         if lk["type"].get("inward") == "is blocked by" and "inwardIssue" in lk],
-            comments=[{"id": c["id"], "author": c["author"].get("displayName", ""), "body": self._text(c["body"])}
+            comments=[{"id": c["id"], "author": c["author"].get(uid), "name": c["author"].get("displayName", ""),
+                       "body": self._text(c["body"])}
                       for c in (f.get("comment") or {}).get("comments", [])])
 
     def search(self):

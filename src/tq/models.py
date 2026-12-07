@@ -20,6 +20,7 @@ class Ticket:
     closed: bool = False
     comments: list = field(default_factory=list)   # [{"id", "author", "body"}], not part of the hash
     is_epic: bool = False
+    author: str | None = None                       # platform user id of the creator, not part of the hash
 
     @property
     def content_hash(self):

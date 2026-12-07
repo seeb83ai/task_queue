@@ -3,7 +3,7 @@ import logging
 
 from tq import actions, platforms, store
 from tq.steps import plan, watch
-from tq.steps.common import guarded
+from tq.steps.common import guarded, untrusted
 
 log = logging.getLogger("tq")
 CLAIMED = ("implementing", "in_review", "mergeable")
@@ -31,7 +31,8 @@ def merged_now(db, cfg, task):
 def changed(db, cfg, task, t):
     """Title or description changed in the tracker."""
     if task["state"] in APPROVED:
-        actions.note(db, f"ticket changed after approval, new text:\n{t.title}\n\n{t.body}", task_id=task["id"])
+        actions.note(db, f"ticket changed after approval, new text:\n{untrusted(f'{t.title}\n\n{t.body}')}",
+                     task_id=task["id"])
         store.update_task(db, task["id"], attention="ticket changed after approval: replan or ignore (see notes)")
         return
     store.update_task(db, task["id"], title=t.title, body=t.body)
@@ -41,7 +42,7 @@ def changed(db, cfg, task, t):
     elif task["state"] == "planning":
         for run in store.running_runs(db, "plan"):
             if run["task_id"] == task["id"] and run["session_id"]:
-                plan.resume(db, cfg, run, f"The ticket changed. New text:\n\n{t.title}\n\n{t.body}\n\nAdapt the plan.")
+                plan.resume(db, cfg, run, f"The ticket changed. New text:\n\n{untrusted(f'{t.title}\n\n{t.body}')}\n\nAdapt the plan.")
 
 
 def refresh(db, cfg, task):
@@ -55,6 +56,7 @@ def refresh(db, cfg, task):
             return
         return cancel(db, task, "ticket closed")
     me = tracker.me()
+    trusted = platforms.trusted_authors(cfg["instances"][task["instance"]], tracker, me)
     foreign = t.assignee if me and t.assignee and t.assignee != me and task["state"] in CLAIMED else None
     if foreign and foreign == task["reassigned_to"]:
         return foreign   # confirmed at two consecutive syncs; tick applies the cap
@@ -68,7 +70,12 @@ def refresh(db, cfg, task):
             continue
         prefix = f"ticket comment {c['id']} "
         if not db.execute("SELECT 1 FROM notes WHERE task_id=? AND text LIKE ?", (task["id"], prefix + "%")).fetchone():
-            actions.note(db, f"{prefix}by {c['author'] or 'someone'}: {c['body']}", task_id=task["id"])
+            who = c.get("name") or c["author"] or "someone"
+            if c["author"] in trusted:
+                actions.note(db, f"{prefix}by {who}: {c['body']}", task_id=task["id"])
+            else:
+                actions.note(db, f"{prefix}by {who} (untrusted, not given to agents): {c['body']}",
+                             task_id=task["id"], untrusted=True)
     actions.link(db, cfg, task, t)
     if t.priority and t.priority != task["priority"]:
         store.update_task(db, task["id"], priority=t.priority)
