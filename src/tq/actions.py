@@ -1,6 +1,8 @@
 """User and agent actions. CLI and web call these; they hold no logic of their own."""
 import json
 import os
+import re
+import shlex
 
 import yaml
 
@@ -340,6 +342,31 @@ def act(db, cfg, task_id, action, **params):
 
 CHECKS_SCHEMA = {"type": "object", "properties": {"checks": {"type": "array", "items": {"type": "string"}}},
                  "required": ["checks"]}
+
+
+# ponytail: allowlisted runners can still fetch and run code (`uv run X`, `npm exec`);
+# the flag is advisory, the confirmation is the guard.
+RUNNERS = frozenset("""make just task pytest tox nox ruff mypy pyright pyflakes flake8 black isort pylint uv poetry
+    pdm hatch npm pnpm yarn bun eslint prettier tsc jest vitest composer phpunit phpstan psalm php-cs-fixer phpcs
+    rector go golangci-lint cargo mvn gradle gradlew dotnet bundle rake rspec rubocop""".split())
+
+
+def flag_check(cmd):
+    """Return why a proposed check command looks unsafe, or None."""
+    if not cmd.isprintable():
+        return "contains control characters"
+    if re.search(r"`|\$\(|<\(|>\(", cmd):
+        return "contains command substitution"
+    for seg in re.split(r"&&|\|\||;|\||\n", cmd):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            return "cannot parse"
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+            words.pop(0)
+        if words and os.path.basename(words[0]) not in RUNNERS:
+            return "not a known check runner"
+    return None
 
 
 def propose_checks(cfg, path):

@@ -188,7 +188,8 @@ tq accept|reject|approve|retry|cancel <id>
 tq replan <id> [--reason TEXT]
 tq priority <id> <P0..P3>
 tq pause [<id>] | tq resume [<id>]        # without id: global
-tq repo add <path> | tq repo list
+tq repo add <path> [--no-agent] [--yes --trust-checks] | tq repo list
+# proposed checks are always shown and need an explicit `y`; commands outside the runner allowlist or with substitution/control characters are flagged, and `--yes --trust-checks` drops them
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 

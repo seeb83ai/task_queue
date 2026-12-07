@@ -49,7 +49,9 @@ def parser():
     ra = rp.add_parser("add", help="add a local clone")
     ra.add_argument("path")
     ra.add_argument("--no-agent", action="store_true", help="skip proposing check commands with an agent")
-    ra.add_argument("--yes", action="store_true", help="accept the proposed checks without asking")
+    ra.add_argument("--yes", action="store_true", help="accept the proposed checks without asking (needs --trust-checks)")
+    ra.add_argument("--trust-checks", action="store_true",
+                    help="with --yes: store the proposed checks that pass the runner allowlist")
     rp.add_parser("list")
     ls = sub.add_parser("list")
     ls.add_argument("--state")
@@ -120,16 +122,26 @@ def confirm_checks(cfg, path, yes):
     except Exception as e:  # noqa: BLE001 – the repo is still added, just without checks
         print(f"could not propose checks: {e}", file=sys.stderr)
         return None
-    print("proposed checks:\n" + "\n".join(f"  {c}" for c in checks or ["(none)"]))
-    if yes:
-        return checks
-    answer = input("use these checks? [Y]es / [n]o / [e]dit: ").strip().lower()
-    if answer.startswith("n"):
+    esc = {c: c.encode("unicode_escape").decode() for c in checks or []}
+    flags = {c: actions.flag_check(c) for c in esc}
+    print("proposed checks:")
+    for c, e in esc.items():
+        print(f"  ! {e}   (flagged: {flags[c]})" if flags[c] else f"    {e}")
+    if not esc:
+        print("    (none)")
+    if yes:  # --trust-checks is enforced in command()
+        for c in esc:
+            if flags[c]:
+                print(f"dropped flagged check: {esc[c]}", file=sys.stderr)
+        return [c for c in esc if not flags[c]]
+    try:
+        answer = input("use these checks? [y]es / [N]o / [e]dit: ").strip().lower()
+    except EOFError:
         return None
     if answer.startswith("e"):
         print("one command per line, empty line to finish:")
         return list(iter(lambda: input("> ").strip(), ""))
-    return checks
+    return checks if answer.startswith("y") else None
 
 
 UNIT = """[Unit]
@@ -180,6 +192,8 @@ def command(db, cfg, args, agent=False):
         print(actions.add(db, args.input, priority=args.priority, proposed=proposed, source=source,
                           repo=args.repo, cfg=cfg, plan_mode=args.plan))
     elif args.cmd == "repo" and args.repo_cmd == "add":
+        if args.yes and not args.trust_checks:
+            raise actions.Invalid("--yes needs --trust-checks: proposed check commands run as shell commands later")
         entry = actions.repo_add(cfg, args.path, None if args.no_agent else lambda p: confirm_checks(cfg, p, args.yes))
         print(f"added {entry['name']}: instance={entry['instance']} project={entry['project']} "
               f"default_branch={entry['default_branch']}" + ("" if entry["instance"] else
