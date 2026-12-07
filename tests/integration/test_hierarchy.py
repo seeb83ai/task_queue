@@ -67,6 +67,9 @@ def test_sync_adds_new_blocker(setup):
     ticket("late")
     ticket("work", blocked_by="[file:late]")
     sync.tick(db, cfg)
+    assert not db.execute("SELECT 1 FROM tasks WHERE ext_ref='file:late'").fetchone()   # the ticket is fetched again only when the task enters its next state
+    store.transition(db, tid, "planning")
+    sync.tick(db, cfg)
     assert by_ref(db, "file:late")["state"] == "proposed"
     assert store.list_table(db, "deps")[0]["task_id"] == tid
 

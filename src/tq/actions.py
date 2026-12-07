@@ -64,6 +64,7 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None):
             attention = f"no repo for {ref.split('-')[0]}: add it to project_repos of instance {instance}"
     tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
                          priority=t.priority or "P2", instance=instance, ext_ref=ref, content_hash=t.content_hash,
+                         refreshed_state=state,
                          kind="epic" if t.is_epic else "task")
     if gated:
         note(db, f"imported as proposed: author {t.author} is not a trusted author", task_id=tid)

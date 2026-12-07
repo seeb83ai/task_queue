@@ -83,6 +83,7 @@ def refresh(db, cfg, task):
         if (t.title, t.body) != (task["title"], task["body"]):
             changed(db, cfg, task, t)
         store.update_task(db, task["id"], content_hash=t.content_hash)
+    store.update_task(db, task["id"], refreshed_state=task["state"])
 
 
 def tick(db, cfg):
@@ -108,7 +109,9 @@ def tick(db, cfg):
     store.update_epics(db, cfg)
     open_states = tuple(set(store.STATES) - store.TERMINAL - {"approving"})   # link() would import its new subtickets
     confirmed = []
-    for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states}").fetchall():
+    # fetch a ticket once per state the task enters, not every tick; a suspected reassignment needs a second look
+    for task in db.execute(f"SELECT * FROM tasks WHERE ext_ref IS NOT NULL AND state IN {open_states} "
+                           "AND (refreshed_state IS NOT state OR reassigned_to IS NOT NULL)").fetchall():
         who = guarded(db, cfg, "refresh", task["id"], task["id"], refresh, db, cfg, dict(task))
         if who:
             confirmed.append((dict(task), who))

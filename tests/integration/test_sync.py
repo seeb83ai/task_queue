@@ -85,8 +85,9 @@ def test_reassign_counter_resets(setup):
     edit(path, "assignee: someone-else", "assignee: me")
     sync.tick(db, cfg)
     edit(path, "assignee: me", "assignee: someone-else")
+    store.transition(db, tid, "mergeable")   # once cleared, the ticket is fetched again only in the next state
     sync.tick(db, cfg)
-    assert store.get_task(db, tid)["state"] == "in_review"
+    assert store.get_task(db, tid)["state"] == "mergeable"
     sync.tick(db, cfg)
     assert store.get_task(db, tid)["state"] == "cancelled"
 
@@ -268,3 +269,18 @@ def test_mass_reassign_keeps_other_attention(setup):
     sync.tick(db, cfg)
     assert store.get_task(db, tids[0])["attention"].startswith("ticket changed")
     assert "reassigned" in store.get_task(db, tids[1])["attention"]
+
+
+def test_ticket_is_fetched_once_per_state(setup, monkeypatch):
+    db, cfg, tracker, tickets = setup
+    tid, ref = imported(db, tracker, "Quiet")
+    calls = []
+    real = Files.fetch
+    monkeypatch.setattr(Files, "fetch", lambda self, r: calls.append(r) or real(self, r))
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    assert calls == [ref]
+    store.transition(db, tid, "planning")
+    sync.tick(db, cfg)
+    sync.tick(db, cfg)
+    assert calls == [ref, ref]
