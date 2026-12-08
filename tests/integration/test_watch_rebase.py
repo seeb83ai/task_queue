@@ -96,7 +96,7 @@ def test_rebase_agent_that_leaves_rebase_open_does_not_push(setup, repo, fake_cl
     assert store.get_task(db, 1)["attention"] is None           # the watcher tries again until the cap
 
 
-def test_review_agent_that_leaves_rebase_open_needs_user(setup, repo, fake_claude):
+def test_review_agent_that_leaves_rebase_open_is_aborted(setup, repo, fake_claude):
     db, cfg, fake, wt = setup
     advance_main(repo, "file.txt", "main\n")
     fake_claude.behave("tq done")
@@ -104,7 +104,26 @@ def test_review_agent_that_leaves_rebase_open_needs_user(setup, repo, fake_claud
     subprocess.run(["git", "fetch", "-q"], cwd=wt)
     subprocess.run(["git", "rebase", "origin/main"], cwd=wt, capture_output=True)
     watch.runs_tick(db, cfg)
-    assert "rebase" in store.get_task(db, 1)["attention"]
+    assert not git.rebase_in_progress(wt)
+    assert store.get_task(db, 1)["attention"] is None
+
+
+def test_fix_ci_agent_that_leaves_rebase_open_pushes_its_commit(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "file.txt", "main\n")
+    (wt / "fix.txt").write_text("fix\n")
+    sh("add", "fix.txt", cwd=wt)
+    sh("commit", "-q", "-m", "ci fix", cwd=wt)
+    fake_claude.behave("tq done")
+    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (1, 1, 'fix_ci', 'ci000001', 'x', 'done')")
+    sh("fetch", "-q", cwd=wt)
+    subprocess.run(["git", "rebase", "origin/main"], cwd=wt, capture_output=True)
+    assert git.rebase_in_progress(wt)
+    watch.runs_tick(db, cfg)
+    assert not git.rebase_in_progress(wt)
+    assert remote_log(repo)[0] == "ci fix"
+    assert store.get_task(db, 1)["attention"] is None
+    assert store.list_table(db, "prs")[0]["pushed_sha"] == git.head(wt)
 
 
 def test_stale_rebase_in_worktree_is_aborted_and_retried(setup, repo, fake_claude):
