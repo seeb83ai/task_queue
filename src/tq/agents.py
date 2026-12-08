@@ -59,11 +59,13 @@ def sockets():
     return sorted({str(q) for p in paths if p.name for q in (p, p.resolve()) if q.exists()})
 
 
-def settings(cfg, db):
+def settings(cfg, db, config):
     """agents.claude_settings, plus tq's additions when Claude's sandbox is on (SPEC.md, "Claude sandbox")."""
     s = copy.deepcopy((cfg.get("agents") or {}).get("claude_settings") or {})
     # An empty value overrides the background service's variable in the session (SPEC.md, "Environment of background sessions").
     s["env"] = {**s.get("env", {}), **{k: "" for k in tqconfig.env_names(cfg) | set(BLANK) if not k.startswith(KEEP)}}
+    # Background sessions do not get the launcher's env (SPEC.md, "Environment of background sessions").
+    s["env"] |= {"TQ_DB": str(Path(db).expanduser().resolve()), "TQ_CONFIG": str(Path(config).expanduser().resolve())}
     sb = s.get("sandbox") or {}
     if not sb.get("enabled"):
         return s
@@ -83,7 +85,8 @@ def settings(cfg, db):
 
 def environment(cfg, *, db, config):
     # Cleans only the launcher process (defense in depth): `claude --bg` sessions get the background service's
-    # environment; their blanks come from settings() (SPEC.md, "Environment of background sessions").
+    # environment; their blanks, TQ_DB and TQ_CONFIG come from settings() (SPEC.md, "Environment of background sessions").
+    # The TQ_* copies below stay for a background service that this launcher starts itself.
     return clean_env(cfg, keep=KEEP) | {"TQ_DB": str(db), "TQ_CONFIG": str(config)}
 
 
@@ -117,7 +120,7 @@ def probe_sandbox(cfg, db, config, always=False):
     One short haiku call: a real session is the only faithful test, bwrap alone passes where `apply-seccomp` fails
     (nested userns, e.g. a service spawned from inside a sandbox). always: probe login and Claude too, with or
     without a Claude sandbox (the health check of an environment hold)."""
-    st = settings(cfg, db)
+    st = settings(cfg, db, config)
     if not always and (not (st.get("sandbox") or {}).get("enabled") or sys.platform != "linux"):
         return None
     prompt = "Run this bash command and reply with its output only: printf 'tq-%s' probe"
@@ -138,7 +141,7 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
     agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
     if err := isolation_error(cfg):
         raise AgentError(err)
-    st = settings(cfg, db)
+    st = settings(cfg, db, config)
     if (st.get("sandbox") or {}).get("enabled") and sys.platform == "linux":
         missing = [b for b in ("bwrap", "socat") if not shutil.which(b)]
         if missing:
