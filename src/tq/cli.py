@@ -82,7 +82,9 @@ def main(argv=None):
     run = actions.run_here(db)
     if run and not agent_may_run(args):
         name = "tq repo add" if args.cmd == "repo" else f"tq {args.cmd}"
-        print(f"{name} is a user command; agents may only use: {AGENT_HELP}", file=sys.stderr)
+        print(f"{name} is a user command; agents may only use: {AGENT_HELP}\n"
+              f"Typed with ! in a Claude session? That shell shares the agent's session id; "
+              f"run {name} in a terminal outside the session.", file=sys.stderr)
         return EXIT_INVALID
     if args.cmd == "init":
         p = config.path()
