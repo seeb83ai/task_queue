@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 EXAMPLE = files("tq") / "config.example.yaml"
-SECRET = re.compile(r".*_(TOKEN|SECRET|KEY|PASSWORD|PAT|CREDENTIALS)$")
+SECRET = re.compile(r".*_(TOKEN|SECRET|KEY|KEY_ID|PASSWORD|PAT|CREDENTIALS)$", re.I)
 
 
 def env_names(cfg):

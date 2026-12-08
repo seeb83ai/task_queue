@@ -68,3 +68,19 @@ def test_invalid_default_priority_is_refused(env):
         config.load()
     (env / "config.yaml").write_text(yaml.safe_dump({"priority": {"default": "P1"}}))
     assert config.load()["priority"]["default"] == "P1"
+
+
+KEEP = ("ANTHROPIC_", "CLAUDE_")
+
+
+@pytest.mark.parametrize("name, keep, stripped", [
+    *[(n, (), True) for n in ("GITHUB_TOKEN", "AWS_SECRET", "OPENAI_KEY", "OPENAI_API_KEY", "DB_PASSWORD", "GITLAB_PAT",
+                              "GCP_CREDENTIALS", "AWS_ACCESS_KEY_ID", "github_token", "db_password")],
+    *[(n, (), False) for n in ("HOME_DIR", "PATH", "KEYBOARD_LAYOUT", "MY_TOKENIZER", "PATHS")],
+    ("ANTHROPIC_API_KEY", KEEP, False),
+    ("CLAUDE_CODE_OAUTH_TOKEN", KEEP, False),
+    ("ANTHROPIC_API_KEY", (), True),
+])
+def test_clean_env_secret_names(monkeypatch, name, keep, stripped):
+    monkeypatch.setenv(name, "x")
+    assert (name not in config.clean_env({}, keep=keep)) == stripped
