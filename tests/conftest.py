@@ -154,6 +154,26 @@ def cfg(env, repo):
     return c
 
 
+def bwrap_works():
+    """False where bwrap cannot start (e.g. inside another sandbox: no nested namespaces)."""
+    if not hasattr(bwrap_works, "ok"):
+        from tq.steps.implement import BWRAP
+        try:
+            bwrap_works.ok = subprocess.run(BWRAP + ["true"], capture_output=True).returncode == 0
+        except OSError:
+            bwrap_works.ok = False
+    return bwrap_works.ok
+
+
+@pytest.fixture(autouse=True)
+def no_nested_bwrap(request, monkeypatch):
+    """Without a working bwrap the checks of integration tests run unsandboxed; tests of the sandbox itself skip."""
+    if "integration" in request.node.path.parts and not bwrap_works():
+        from tq.steps import implement
+        monkeypatch.setattr(implement, "sandbox", lambda cfg, binds, net=True: ["env"])
+        monkeypatch.setattr(implement, "probe_sandbox", lambda cfg: None)
+
+
 @pytest.fixture(autouse=True)
 def dashboard_login(request, monkeypatch):
     """e2e only: every dashboard a test starts gets the login cookie in the browser (what `tq dashboard` does by hand)."""

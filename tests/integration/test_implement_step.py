@@ -10,7 +10,7 @@ from tq.platforms.fake import Fake
 from tq.steps import implement
 from tq.steps.common import WAITING
 
-from conftest import git as sh
+from conftest import bwrap_works, git as sh
 
 PLAN = """---
 prs:
@@ -211,6 +211,8 @@ LEAK_CHECK = ('! cat ~/.git-credentials ~/.config/gh/hosts.yml "$TQ_CFG_DIR/env"
 @pytest.mark.parametrize("sandboxed", [True, False])
 def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sandboxed):
     db, cfg, tid, fake = setup
+    if sandboxed and not bwrap_works():
+        pytest.skip("bwrap cannot start here")
     home = env / "home"
     (home / ".config/gh").mkdir(parents=True)
     for f in (home / ".git-credentials", home / ".config/gh/hosts.yml", env / "env"):
@@ -234,6 +236,8 @@ def test_checks_cannot_read_credentials(env, setup, fake_claude, monkeypatch, sa
 @pytest.mark.parametrize("check_network", [True, False])
 def test_checks_can_run_without_network(env, setup, fake_claude, check_network):
     db, cfg, tid, fake = setup
+    if not check_network and not bwrap_works():
+        pytest.skip("bwrap cannot start here")
     if check_network and len(Path("/proc/net/dev").read_text().splitlines()) <= 3:
         pytest.skip("host has only lo")
     cfg["repos"][0]["check_network"] = check_network
@@ -247,6 +251,8 @@ def test_checks_can_run_without_network(env, setup, fake_claude, check_network):
 
 def test_setsid_grandchild_does_not_hang_timeout(env, setup, fake_claude):
     db, cfg, tid, fake = setup
+    if not bwrap_works():
+        pytest.skip("bwrap cannot start here")
     cfg["workflow"]["check_timeout"] = 1
     cfg["repos"][0]["checks"] = ["setsid sleep 30 & sleep 30"]
     fake_claude.behave(COMMIT_OK)
