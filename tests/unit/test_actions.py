@@ -68,11 +68,12 @@ def test_priority_retry_cancel(db):
     with pytest.raises(actions.Invalid):
         actions.act(db, {}, tid, "priority", priority="P9")
     store.update_task(db, tid, attention="stuck", error="boom")
-    pr = db.execute("INSERT INTO prs (task_id, key, repo, fix_rounds) VALUES (?, 'a', 'api', 5)", (tid,)).lastrowid
+    pr = db.execute("INSERT INTO prs (task_id, key, repo, fix_rounds, pushed_sha) VALUES (?, 'a', 'api', 5, 'abc')", (tid,)).lastrowid
     actions.act(db, {}, tid, "retry")
     t = store.get_task(db, tid)
     assert t["attention"] is None and t["error"] is None
     assert db.execute("SELECT fix_rounds FROM prs WHERE id=?", (pr,)).fetchone()[0] == 0
+    assert db.execute("SELECT pushed_sha FROM prs WHERE id=?", (pr,)).fetchone()[0] == "abc"
     actions.act(db, {}, tid, "cancel")
     assert store.get_task(db, tid)["state"] == "cancelled"
 

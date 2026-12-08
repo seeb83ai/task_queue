@@ -230,14 +230,15 @@ def rebase(db, cfg, pr, repo, max_rounds):
     """Deterministic rebase + force push; only a conflict needs an agent.
     Refuses when the branch has commits tq did not push: the force-push would drop them."""
     wt = worktree(cfg, pr)
-    lease = pr["pushed_sha"] or git.head(wt)   # NULL: before the migration or after `tq retry`
     remote = git.remote_head(repo["path"], pr["branch"])
-    if remote != lease:
+    # tq's last push, or the worktree already holds the remote tip (the hint's reset --hard): the force-push drops nothing
+    if remote not in (pr["pushed_sha"], git.head(wt)):
         store.update_task(db, pr["task_id"], attention=(
             f"PR {pr['url']}: branch has commits tq did not push ({remote[:12]}); integrate them in {wt} "
             f"(e.g. git -C {wt} reset --hard origin/{pr['branch']}), then tq retry")[:500])
         return
-    if not pr["pushed_sha"]:
+    lease = remote
+    if pr["pushed_sha"] != lease:
         db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (lease, pr["id"]))   # finish_fix leases on it
     conflicts = git.rebase(repo["path"], wt, f"origin/{repo.get('default_branch', 'main')}")
     if not conflicts:

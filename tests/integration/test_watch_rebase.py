@@ -174,6 +174,21 @@ def test_retry_after_integrating_foreign_commit(setup, repo, fake_claude):
     assert remote_log(repo)[:3] == ["reviewer review.txt", "branch change", "main changes other.txt"]
 
 
+def test_retry_keeps_lease_on_own_push(setup, repo, fake_claude):
+    """A local rebase succeeded, the push failed: after tq retry the remote tip is still tq's own push."""
+    db, cfg, fake, wt = setup
+    advance_main(repo, "other.txt", "x\n")
+    sh("fetch", "-q", "origin", cwd=wt)
+    sh("rebase", "-q", "origin/main", cwd=wt)
+    store.update_task(db, 1, attention="PR fake://1: push failed: x")
+    actions.retry(db, 1)
+    fake.set_pr(1, ci="green", behind=True)
+    watch.tick(db, cfg)
+    assert store.get_task(db, 1)["attention"] is None
+    assert remote_log(repo)[:2] == ["branch change", "main changes other.txt"]
+    assert db.execute("SELECT pushed_sha FROM prs").fetchone()[0] == git.remote_head(repo, BRANCH)
+
+
 def test_rejected_fix_push_counts_the_round(setup, repo, fake_claude):
     db, cfg, fake, wt = setup
     foreign_commit(repo, "review.txt")
