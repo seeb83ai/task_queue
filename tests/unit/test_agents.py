@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -82,6 +83,9 @@ def test_start_puts_a_large_prompt_into_a_file(tmp_path, monkeypatch):
     assert all(len(a.encode()) <= agents.MAX_ARG for a in seen[0])
     assert (tmp_path / ".tq-prompt-7.md").read_text() == big
     assert str(tmp_path / ".tq-prompt-7.md") in seen[0][-1]
+    argv = seen[0]
+    env = __import__("json").loads(argv[argv.index("--settings") + 1])["env"]
+    assert env["TQ_DB"] == str(Path("d").resolve()) and env["TQ_CONFIG"] == str(Path("c").resolve())
     agents.start(ISO, cwd=tmp_path, run_id=8, db="d", config="c", name="n", model="m", effort="e", prompt="small one")
     assert seen[1][-1] == "small one" and not (tmp_path / ".tq-prompt-8.md").exists()
 
@@ -150,9 +154,18 @@ def test_no_settings_flag_without_claude_settings():
 def test_settings_json_goes_before_name_and_prompt_stays_last():
     import json
     cfg = {"agents": {"claude_settings": {"env": {"X": "1"}}}}
-    argv = _argv(cfg, settings=agents.settings(cfg, "db"))
+    argv = _argv(cfg, settings=agents.settings(cfg, "db", "c.yaml"))
     assert json.loads(argv[argv.index("--settings") + 1])["env"]["X"] == "1"
     assert argv[-3:] == ["-n", "N", "P"] and argv.index("--settings") < argv.index("-n")
+
+
+def test_settings_env_carries_tq_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = {"agents": {"claude_settings": {"env": {"TQ_DB": "user", "X": "1"}}}}
+    before = __import__("copy").deepcopy(cfg)
+    env = agents.settings(cfg, "rel.db", tmp_path / "c.yaml")["env"]
+    assert cfg == before
+    assert env["TQ_DB"] == str(tmp_path / "rel.db") and env["TQ_CONFIG"] == str(tmp_path / "c.yaml") and env["X"] == "1"
 
 
 def test_settings_blank_token_env_vars():
@@ -160,7 +173,7 @@ def test_settings_blank_token_env_vars():
                          "j": {"type": "jira", "token_env": "J_T", "user_env": "J_U"}},
            "agents": {"claude_settings": {"env": {"GH_X": "mine", "OTHER": "1"}}}}
     before = __import__("copy").deepcopy(cfg)
-    env = agents.settings(cfg, "db")["env"]
+    env = agents.settings(cfg, "db", "c.yaml")["env"]
     assert cfg == before
     assert env["OTHER"] == "1"
     for k in ("GH_X", "J_T", "J_U", "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "JIRA_TOKEN"):
@@ -169,8 +182,8 @@ def test_settings_blank_token_env_vars():
 
 def test_settings_never_blank_claude_or_anthropic_names():
     cfg = {"instances": {"a": {"token_env": "CLAUDE_X"}, "b": {"token_env": "ANTHROPIC_Y"}}}
-    assert "CLAUDE_X" not in agents.settings(cfg, "db")["env"]
-    assert "ANTHROPIC_Y" not in agents.settings(cfg, "db")["env"]
+    assert "CLAUDE_X" not in agents.settings(cfg, "db", "c.yaml")["env"]
+    assert "ANTHROPIC_Y" not in agents.settings(cfg, "db", "c.yaml")["env"]
 
 
 def _sandbox_cfg(tmp_path, monkeypatch):
@@ -189,7 +202,7 @@ def test_sandbox_settings_force_and_add_paths(tmp_path, monkeypatch):
     cfg, repo = _sandbox_cfg(tmp_path, monkeypatch)
     before = __import__("copy").deepcopy(cfg)
     db = tmp_path / "data" / "tq.db"
-    s = agents.settings(cfg, db)
+    s = agents.settings(cfg, db, "c.yaml")
     assert cfg == before
     sb = s["sandbox"]
     assert sb["failIfUnavailable"] is True and sb["allowUnsandboxedCommands"] is False
@@ -297,7 +310,7 @@ def test_sandbox_settings_hide_existing_sockets_only(tmp_path, monkeypatch):
     monkeypatch.setenv("SSH_AUTH_SOCK", str(sock))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "missing"))
     cfg = {"agents": {"claude_settings": {"sandbox": {"enabled": True, "network": {"allowAllUnixSockets": True}}}}}
-    st = agents.settings(cfg, tmp_path / "tq.db")
+    st = agents.settings(cfg, tmp_path / "tq.db", "c.yaml")
     deny = st["sandbox"]["filesystem"]["denyRead"]
     assert str(sock) in deny
     assert not any(d.startswith(str(tmp_path / "missing")) for d in deny)
@@ -309,8 +322,8 @@ def test_socket_hiding_needs_the_flag_and_skips_dangling_links(tmp_path, monkeyp
     monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "gone"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "none"))
     on = {"agents": {"claude_settings": {"sandbox": {"enabled": True, "network": {"allowAllUnixSockets": True}}}}}
-    assert not any(str(tmp_path) in d for d in agents.settings(on, tmp_path / "tq.db")["sandbox"]["filesystem"]["denyRead"])
+    assert not any(str(tmp_path) in d for d in agents.settings(on, tmp_path / "tq.db", "c.yaml")["sandbox"]["filesystem"]["denyRead"])
     monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "real"))
     (tmp_path / "real").touch()
     off = {"agents": {"claude_settings": {"sandbox": {"enabled": True}}}}
-    assert str(tmp_path / "real") not in agents.settings(off, tmp_path / "tq.db")["sandbox"]["filesystem"]["denyRead"]
+    assert str(tmp_path / "real") not in agents.settings(off, tmp_path / "tq.db", "c.yaml")["sandbox"]["filesystem"]["denyRead"]

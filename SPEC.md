@@ -264,7 +264,7 @@ def list_sessions() -> dict[str, str]           # session_id -> status, from `cl
 def usage() -> Usage | None
 ```
 
-`agents.start` builds: `claude --bg --model M --effort E --permission-mode P --restricted --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned (defense in depth: this has no effect on `--bg` sessions, see [Environment of background sessions](#environment-of-background-sessions); tq blanks the names below in the session through `--settings` `env`, passed on every start and resume): it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds `TQ_DB`, `TQ_CONFIG`.
+`agents.start` builds: `claude --bg --model M --effort E --permission-mode P --restricted --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch [--resume ID] --allowed-tools a,b --disallowed-tools c --add-dir D ... [--settings JSON] -n NAME PROMPT`. The prompt comes last, after the single-value `-n`, so a variadic flag cannot swallow it. Prompts over `MAX_ARG` bytes go into `.tq-prompt-<run>.md` in the session folder, and argv carries a short pointer. Session states: see [Claude Code CLI facts](#claude-code-cli-facts), with `cwd` set and the environment cleaned (defense in depth: this has no effect on `--bg` sessions, see [Environment of background sessions](#environment-of-background-sessions); tq blanks the names below in the session through `--settings` `env`, passed on every start and resume): it removes every variable named in `instances.*.token_env` / `user_env` and every `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS` (`ANTHROPIC_*` and `CLAUDE_*` stay), and adds nothing else. `TQ_DB` and `TQ_CONFIG` (absolute) go into the `env` block of `--settings`, because the session does not get the launcher's environment.
 
 ## 8. Prompts
 
@@ -386,6 +386,7 @@ explanations inside string values unless the prompt forbids it.
 ### Environment of background sessions
 `claude --bg` hands the session to Claude's background service. The session does **not** get the environment
 of the process that ran `claude --bg`. Consequences:
+- `TQ_DB`/`TQ_CONFIG` reach the session only through `--settings` `env`.
 - `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. A `.tq-run` file in the session folder also failed:
   two fix runs of one multi-repo task share that folder, so the second run overwrote the first run's id.
   Fix: an agent `tq` call finds its run by `CLAUDE_CODE_SESSION_ID[:8]` = `runs.session_id`, newest run first
