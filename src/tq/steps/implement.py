@@ -132,9 +132,11 @@ def open_prs(db, cfg, task, prs):
         body = (f"Closes {task['ext_ref']}\n\n" if task["ext_ref"] else "") + (sections.get(f"PR {pr['key']}") or subtask)
         project = r.get("project", pr["repo"])
         # a crash after open_pr leaves number NULL: reuse the open PR instead of failing on the platform's duplicate error
+        draft = config.draft_until_green(cfg)
         number, url = vcs.find_pr(project, name) or vcs.open_pr(project, name, r.get("default_branch", "main"), title,
-                                                                body, draft=True)
-        db.execute("UPDATE prs SET number=?, url=?, state='draft', pushed_sha=? WHERE id=?", (number, url, sha, pr["id"]))
+                                                                body, draft=draft)
+        db.execute("UPDATE prs SET number=?, url=?, state=?, pushed_sha=? WHERE id=?",
+                   (number, url, "draft" if draft else "ready", sha, pr["id"]))
         opened.append({**pr, "number": number, "url": url})
     return opened
 

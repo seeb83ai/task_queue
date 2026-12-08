@@ -421,3 +421,18 @@ def test_cancel_between_push_and_transition_closes_new_prs(env, setup, fake_clau
     assert fake.fetch(task["ext_ref"]).status != "in_review"
     assert any("stop" in c["argv"] for c in fake_claude.calls())
     assert store.list_table(db, "runs")[0]["result"] == "stopped"
+
+
+def test_pr_opened_ready_when_draft_until_green_off(env, setup, fake_claude, repo):
+    db, cfg, tid, fake = setup
+    cfg.setdefault("workflow", {})["pr_draft_until_ci_green"] = False
+    fake_claude.behave(COMMIT_OK)
+    implement.tick(db, cfg)
+    fake_claude.wait_idle()
+    implement.tick(db, cfg)
+
+    assert store.get_task(db, tid)["state"] == "in_review"
+    [pr] = store.list_table(db, "prs")
+    assert pr["state"] == "ready"
+    [opened] = fake.prs()
+    assert not opened["draft"]

@@ -120,7 +120,7 @@ subtasks:
 3. One session: the plan spec, the plan sections of this task, and the notes. Model from the plan or `models.implement`.
 4. The agent commits locally and calls `tq task done 42`.
 5. The service runs the repo `checks` (config, otherwise the test commands from the plan). If they are red, it resumes the same session with the shortened output, at most `check_retries` times, then `needs_user`.
-6. Green: the service pushes and opens the PRs as **draft** with `Closes <ticket>`. Tracker gets `in_review`.
+6. Green: the service pushes and opens the PRs as **draft** (unless `workflow.pr_draft_until_ci_green: false`) with `Closes <ticket>`. Tracker gets `in_review`.
 
 ### 4. Watch (deterministic polling + agents per PR)
 Watches only PRs from the `prs` table.

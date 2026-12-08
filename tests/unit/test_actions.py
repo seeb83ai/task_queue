@@ -194,3 +194,26 @@ def test_import_ticket_priority_explicit_wins_over_tracker(db, monkeypatch, trac
     monkeypatch.setattr(platforms, "resolve", lambda cfg, text: ("i", "ABC-1"))
     tid = actions.add(db, "ABC-1", priority="P3")
     assert store.get_task(db, tid)["priority"] == expected
+
+
+def test_add_priority_default_from_config(db):
+    cfg = {"priority": {"default": "P1"}}
+    assert store.get_task(db, actions.add(db, "x", cfg=cfg))["priority"] == "P1"
+    assert store.get_task(db, actions.add(db, "y", cfg=cfg, priority="P3"))["priority"] == "P3"
+    assert store.get_task(db, actions.add(db, "z"))["priority"] == "P2"
+
+
+@pytest.mark.parametrize("tracker_prio, expected", [(None, "P1"), ("P0", "P0")])
+def test_import_ticket_uses_config_default_priority(db, monkeypatch, tracker_prio, expected):
+    from tq import platforms
+    from tq.models import Ticket
+
+    class Fake:
+        def fetch(self, ref):
+            return Ticket(ref=ref, instance="i", title="T", priority=tracker_prio)
+
+        def repo_for(self, ref):
+            return None
+    monkeypatch.setattr(platforms, "get", lambda cfg, name: Fake())
+    tid = actions.import_ticket(db, {"priority": {"default": "P1"}}, "i", "ABC-1", source="import:i", state="proposed")
+    assert store.get_task(db, tid)["priority"] == expected
