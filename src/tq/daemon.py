@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tq import health, recovery, store
-from tq.steps import common, implement, merge, plan, sync, watch
+from tq.steps import common, implement, merge, plan, sync, triage, watch
 
 log = logging.getLogger("tq")
 # ponytail: only the single-threaded daemon creates runs and a start never takes this long;
@@ -18,7 +18,7 @@ STALE_START = timedelta(minutes=10)
 def steps(cfg):
     poll = cfg.get("service", {}).get("poll_interval_s", 60)
     # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
-    return [("rate-limit", resume_rate_limited, 5), ("health", check_health, 60), ("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
+    return [("rate-limit", resume_rate_limited, 5), ("health", check_health, 60), ("triage", triage.tick, 5), ("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
             ("watch", watch.tick, poll), ("merge", merge.tick, 5),
             ("sweep", lambda db, cfg: recover(db, STALE_START), 60)]
 
@@ -80,6 +80,8 @@ def recover(db, older_than=timedelta(0)):
     for run in db.execute("SELECT * FROM runs WHERE result='running' AND session_id IS NULL AND started_at <= ?",
                           (cutoff,)).fetchall():
         store.update_run(db, run["id"], result="failed")
+        if run["role"] == "triage":   # no task state to reset; the user already has the attention
+            continue
         task = store.get_task(db, run["task_id"])
         if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
             store.transition(db, task["id"], RESUME_STATE[run["role"]][1])

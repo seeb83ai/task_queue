@@ -8,8 +8,8 @@ from tq import actions, config, platforms, store
 EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND = 0, 1, 2
 
 # Everything else is a user command and exits 1 in agent context (new commands are denied by default).
-AGENT_CMDS = {"done", "note", "plan", "pr", "add", "list", "show"}
-AGENT_HELP = "tq done, tq note, tq plan submit, tq pr reply, tq add --proposed, tq list, tq show, tq repo list"
+AGENT_CMDS = {"done", "note", "plan", "pr", "add", "list", "show", "diagnose"}
+AGENT_HELP = "tq done, tq note, tq plan submit, tq pr reply, tq add --proposed, tq list, tq show, tq repo list, tq diagnose"
 
 
 def agent_may_run(args):
@@ -40,6 +40,9 @@ def parser():
             sp.add_argument("priority", choices=["P0", "P1", "P2", "P3"])
     sub.add_parser("note", help="agent: add a note to the current task").add_argument("text")
     sub.add_parser("done", help="agent: the current run finished its job")
+    dg = sub.add_parser("diagnose", help="agent (triage): say what a stuck task needs")
+    dg.add_argument("verdict", choices=actions.VERDICTS)
+    dg.add_argument("text")
     pl = sub.add_parser("plan", help="agent: plan commands").add_subparsers(dest="plan_cmd", required=True)
     pl.add_parser("submit", help="validate and submit the plan file").add_argument("file")
     pr = sub.add_parser("pr", help="agent: PR commands").add_subparsers(dest="pr_cmd", required=True)
@@ -235,6 +238,8 @@ def command(db, cfg, args, agent=False):
         actions.reply(db, args.comment_id, args.text)
     elif args.cmd == "done":
         actions.done(db)
+    elif args.cmd == "diagnose":
+        actions.diagnose(db, args.verdict, args.text)
     elif args.cmd == "note":
         actions.note(db, args.text)
     elif args.cmd == "plan":

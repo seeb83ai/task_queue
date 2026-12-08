@@ -25,12 +25,12 @@ class AgentError(RuntimeError):
     pass
 
 
-def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, settings=None):
+def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, settings=None, tools=TOOLS):
     a = cfg.get("agents", {})
     argv = ["claude", "--bg", "--model", model, "--effort", effort,
             "--permission-mode", a.get("permission_mode", "auto"),
             # restricted: file tools stay in the session folder, no user/project settings, hooks, MCP or WebFetch
-            "--restricted", "--strict-mcp-config", "--tools", TOOLS]
+            "--restricted", "--strict-mcp-config", "--tools", tools]
     if resume:   # --resume needs the full session UUID; the short id opens the session picker
         argv += ["--resume", full_id(resume)]
     if a.get("allowed_tools"):

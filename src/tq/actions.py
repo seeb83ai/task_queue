@@ -6,7 +6,7 @@ import shlex
 
 import yaml
 
-from tq import agents, config, plan, platforms, store
+from tq import agents, config, plan, platforms, recovery, store
 
 
 MARK = "<!-- tq -->"   # on every tracker comment tq writes, so sync never reads it back as input
@@ -155,6 +155,31 @@ def done(db):
     if run["result"] != "running":
         raise Invalid(f"run {run['id']} is {run['result']}")
     store.update_run(db, run["id"], result="done")
+
+
+VERDICTS = ("retry", "decision", "env_sandbox", "env_auth", "env_token", "env_network")
+
+
+def diagnose(db, verdict, text):
+    """Agent (triage run): say what a task with used-up retries needs. retry: one more round of tries (no second
+    triage until `tq retry`); env_*: hold new starts; decision: the user acts."""
+    run = current_run(db)
+    if run["role"] != "triage" or run["result"] != "running":
+        raise Invalid("tq diagnose only works in a running triage session")
+    if verdict not in VERDICTS:
+        raise Invalid(f"verdict must be one of: {', '.join(VERDICTS)}")
+    if not text.strip():
+        raise Invalid("say what the task needs: the text is empty")
+    with store.tx(db):
+        note(db, f"triage {verdict}: {text}")
+        if verdict == "decision":
+            store.update_task(db, run["task_id"], attention=f"needs you: {text}"[:500])
+        else:
+            if verdict.startswith("env_"):
+                recovery.hold(db, verdict, text)
+            store.update_task(db, run["task_id"], attention=None, cause=None, attempts=0, error=None,
+                              retry_at=store.now() if verdict == "retry" else None)
+        store.update_run(db, run["id"], result="done")
 
 
 def reply(db, comment_id, text):
