@@ -219,6 +219,7 @@ def test_unexpected_error_after_claim_fails_run_and_resets_task(env, cfg, repo, 
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="Big", source="user", state="new")
     plan_step.tick(db, cfg)
+    plan_step.tick(db, cfg)
     t = store.get_task(db, tid)
     assert store.running_runs(db) == [] and t["state"] == "new" and "OSError" in t["error"] and t["retry_at"]
     assert store.list_table(db, "runs")[0]["result"] == "failed"

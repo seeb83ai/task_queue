@@ -29,7 +29,8 @@ def test_crash_between_claim_and_start_is_reset(env, cfg):
     tid = store.add_task(db, title="t", source="user", state="new")
     store.claim(db, tid, from_state="new", to_state="planning", role="plan")   # no session_id yet
     daemon.recover(db)
-    assert store.get_task(db, tid)["state"] == "new"
+    t = store.get_task(db, tid)
+    assert t["state"] == "new" and not t["attention"] and "never got a session" in t["error"]
     assert store.list_table(db, "runs")[0]["result"] == "failed"
     assert "never got a session" in store.get_task(db, tid)["error"]
 

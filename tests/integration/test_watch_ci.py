@@ -291,6 +291,22 @@ def test_start_fix_worktree_failure_fails_run_and_sets_attention(setup, fake_cla
     assert store.get_task(db, tid)["retry_at"]      # retried after the backoff
 
 
+def test_zombie_fix_run_is_retried_and_gives_back_its_round(setup, fake_claude):
+    from tq import daemon
+    db, cfg, tid, pr, fake, _ = setup
+    db.execute("UPDATE prs SET fix_rounds=1")                 # fix_rounds_per_pr - 1
+    store.start_pr_run(db, tid, pr, "fix_ci")                 # spawned, never got a session
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 2
+    daemon.recover(db)
+    assert store.list_table(db, "prs")[0]["fix_rounds"] == 1
+    assert not store.get_task(db, tid)["attention"] and "never got a session" in store.get_task(db, tid)["error"]
+    store.update_task(db, tid, retry_at=None)                 # the backoff passes
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert [r["role"] for r in store.running_runs(db)] == ["fix_ci"]
+
+
 def bg_calls(fake_claude):
     return [c for c in fake_claude.calls() if "--bg" in c["argv"]]
 
@@ -396,7 +412,7 @@ def test_fix_push_demotes_mergeable(setup, fake_claude, repo):
 def test_fix_run_honours_task_cap(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
     cfg["limits"]["max_runs_per_task"] = 1
-    db.execute("INSERT INTO runs (task_id, role, started_at, result) VALUES (?, 'implement', ?, 'stopped')", (tid, store.now()))
+    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 's1', ?, 'stopped')", (tid, store.now()))
     fake.set_pr(1, ci="red", log="boom")
     watch.tick(db, cfg)
     assert not [r for r in store.list_table(db, "runs") if r["role"] == "fix_ci"]
