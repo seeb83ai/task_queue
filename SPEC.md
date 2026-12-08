@@ -421,6 +421,7 @@ of the process that ran `claude --bg`. Consequences:
   - Every session runs in restricted mode (see "Restricted mode" below), which closes the non-Bash paths.
 
 ### Claude sandbox
+
 Measured on Claude Code 2.1.337 (WSL2, bwrap 0.11.1, socat 1.8.1):
 - `--settings` reaches `claude --bg` sessions, as a JSON string and as a file path.
 - Without `socat`, `sandbox.enabled: true` **fails open**: Bash runs unsandboxed. The warning shows only in `claude logs`.
@@ -439,6 +440,8 @@ Measured on Claude Code 2.1.337 (WSL2, bwrap 0.11.1, socat 1.8.1):
     `<repo>/.git/worktrees/<name>`, outside the session folder.
   - Seen once, not reproduced: bwrap failed setup ("Can't get type of source .../.mcp.json: No such file") for a
     missing file in a user `additionalDirectories` entry. Every Bash call then fails and the agent stops → `needs_user`.
+
+`tq serve` probes the agent sandbox before it starts: one `claude -p --model haiku` call with the same `--settings` (Bash allowed) that must print the output of `printf 'tq-%s' probe`. Any other result (sandbox error, timeout) exits `EXIT_INVALID` with the reason. A bwrap probe is not enough: the sandbox helper `apply-seccomp` can fail on nested user namespaces where bwrap works. The probe runs only when `agents.claude_settings.sandbox.enabled` is true.
 
 Rules tq applies (`agents.claude_settings`, sandbox on in the shipped config; passed as `--settings '<json>'` on every start and resume):
 - When `sandbox.enabled` is true, tq forces `failIfUnavailable: true` and `allowUnsandboxedCommands: false`.

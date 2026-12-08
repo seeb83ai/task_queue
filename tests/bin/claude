@@ -67,7 +67,9 @@ elif args[:1] == ["rm"]:                      # drop the session from the overvi
     update(lambda d: d.pop(args[1], None))
     print(f"removed {args[1]}")
 elif "-p" in args:                           # print mode: one structured answer
-    if os.environ.get("FAKE_CLAUDE_FAIL"):
+    if "FAKE_CLAUDE_PRINT" in os.environ:    # plain-text answer (the sandbox probe)
+        print(os.environ["FAKE_CLAUDE_PRINT"])
+    elif os.environ.get("FAKE_CLAUDE_FAIL"):
         print(json.dumps({"is_error": True, "result": os.environ["FAKE_CLAUDE_FAIL"]}))
     else:
         print(json.dumps({"is_error": False, "subtype": "success",

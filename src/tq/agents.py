@@ -17,6 +17,7 @@ BLANK = ("GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "JIRA_TOKEN")   # platform 
 MODELS = ("opus", "sonnet", "haiku")   # allowed `claude --model` aliases in plans
 TOOLS = "Bash,Read,Edit,Write,Glob,Grep,Task,WebSearch"   # explicit: under --restricted, "default" drops Bash
 CLAUDE_OWN = {"~/.claude": "~/.claude/.credentials.json"}   # Claude itself needs the rest of ~/.claude
+PROBE_TIMEOUT = 120   # seconds
 MAX_ARG = 100_000   # bytes; Linux limits one argv element to 128 KiB (MAX_ARG_STRLEN)
 
 
@@ -94,6 +95,24 @@ def isolation_error(cfg):
         return None
     return ("agents need a sandbox: set agents.claude_settings.sandbox.enabled: true (needs bwrap and socat), "
             "or agents.sandbox: true when tq and Claude's background service run isolated (see README, Security notes)")
+
+
+def probe_sandbox(cfg, db, config):
+    """None when an agent can run Bash under Claude's sandbox (or none is configured), else why not.
+    One short haiku call: a real session is the only faithful test, bwrap alone passes where `apply-seccomp` fails
+    (nested userns, e.g. a service spawned from inside a sandbox)."""
+    st = settings(cfg, db)
+    if not (st.get("sandbox") or {}).get("enabled") or sys.platform != "linux":
+        return None
+    prompt = "Run this bash command and reply with its output only: printf 'tq-%s' probe"
+    try:
+        p = subprocess.run(["claude", "-p", "--model", "haiku", "--allowedTools", "Bash", "--settings", json.dumps(st), "--", prompt],
+                           cwd=tqconfig.worktrees(cfg), env=environment(cfg, db=db, config=config), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"probe did not finish: {e}"[:300]
+    out = p.stdout + p.stderr
+    return None if "tq-probe" in p.stdout else (out.strip() or f"claude exit {p.returncode}")[:300]
 
 
 def start(cfg, *, cwd, run_id, db, config, **kw):

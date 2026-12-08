@@ -428,3 +428,38 @@ def test_dashboard_prints_login_link(env, capsys):
     assert cli.main(["dashboard"]) == 0
     key = web.token(store.connect(env / "tq.db"))
     assert capsys.readouterr().out.strip() == f"http://127.0.0.1:7878/?key={key}"
+
+
+def _sandboxed_cfg(env):
+    (env / "wt").mkdir()
+    (env / "config.yaml").write_text(
+        f"service: {{worktrees: {env / 'wt'}}}\nagents: {{claude_settings: {{sandbox: {{enabled: true}}}}}}\n")
+
+
+def test_serve_refuses_when_agents_cannot_run_bash_in_the_sandbox(env, fake_claude, capsys, monkeypatch):
+    from tq import daemon
+    monkeypatch.setattr(daemon, "run", lambda *a: pytest.fail("daemon must not start"))
+    _sandboxed_cfg(env)
+    monkeypatch.setenv("FAKE_CLAUDE_PRINT", "apply-seccomp: write /proc/self/setgroups (nested userns)")
+    assert cli.main(["serve"]) == cli.EXIT_INVALID
+    err = capsys.readouterr().err
+    assert "apply-seccomp" in err and "plain terminal" in err
+
+
+def test_serve_starts_when_the_sandbox_probe_passes(env, fake_claude, monkeypatch):
+    from tq import daemon, web
+    started = []
+    monkeypatch.setattr(daemon, "run", lambda *a: started.append(1))
+    monkeypatch.setattr(web, "start", lambda *a: None)
+    _sandboxed_cfg(env)
+    monkeypatch.setenv("FAKE_CLAUDE_PRINT", "tq-probe")
+    assert cli.main(["serve"]) == cli.EXIT_OK and started
+
+
+def test_sandbox_probe_reports_empty_output_and_skips_without_the_claude_sandbox(env, fake_claude, monkeypatch):
+    from tq import agents, config
+    _sandboxed_cfg(env)
+    cfg, args = config.load(), (env / "tq.db", config.path())
+    monkeypatch.setenv("FAKE_CLAUDE_PRINT", "")
+    assert agents.probe_sandbox(cfg, *args)
+    assert agents.probe_sandbox({"agents": {"sandbox": True}}, *args) is None

@@ -112,6 +112,11 @@ def main(argv=None):
         if held is None:
             print(f"tq serve already runs for {db_path} (lock {db_path}.lock)", file=sys.stderr)
             return EXIT_INVALID
+        if reason := agents.probe_sandbox(cfg, db_path, config.path()):
+            print(f"agents cannot run Bash in Claude's sandbox: {reason}\n"
+                  "Start `tq serve` (and `claude daemon`) from a plain terminal, not from inside a sandboxed session.",
+                  file=sys.stderr)
+            return EXIT_INVALID
         host, port = dashboard_addr(cfg)
         try:
             web.start(db_path, host, port, cfg)
