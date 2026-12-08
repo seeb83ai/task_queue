@@ -6,7 +6,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tq import health, recovery, store
+from tq import health, store
 from tq.steps import common, implement, merge, plan, sync, triage, watch
 
 log = logging.getLogger("tq")
