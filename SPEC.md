@@ -200,7 +200,7 @@ tq dashboard                              # prints the dashboard login link (use
 tq install-service                        # writes systemd user unit, prints enable commands
 ```
 
-An agent holds no tokens, so `tq add <ref>` there works only for instances without a token (`files`); for a token-backed instance it exits 1 with `<X> is not set`. In agent context (the first 8 characters of `CLAUDE_CODE_SESSION_ID` match `runs.session_id` of a run) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed).
+An agent holds no tokens, so `tq add <ref>` there works only for instances without a token (`files`); for a token-backed instance it exits 1 with `<X> is not set`. In agent context (the first 8 characters of `CLAUDE_CODE_SESSION_ID` match `runs.session_id` of a run) these commands exit 1, except `add` and `list`/`show`/`repo list`. `tq add` there always makes a `proposed` task with source `agent:<run_id>`. It exits 1 when the text has no description line after line 1 (a single-line ticket ref is allowed). A `!` command typed in a Claude session has the agent's environment (measured on Claude Code 2.1.339), so tq cannot tell it apart; the error tells the user to run the command in a terminal outside the session.
 
 Agent commands (the session id identifies the run, the task and the PR, so no ids are needed; the newest run with that `session_id` wins):
 ```

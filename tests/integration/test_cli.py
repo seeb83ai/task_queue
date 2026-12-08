@@ -241,7 +241,8 @@ def test_agent_cannot_run_user_commands(env, cfg, repo, capsys, monkeypatch, cmd
     monkeypatch.setenv("HOME", str(env))
     before = snapshot(db)
     code = cli.main([str(repo) if c == "REPO" else c for c in cmd])
-    assert code == 1 and GATE in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert code == 1 and GATE in err and "outside the session" in err
     assert snapshot(db) == before
     assert not (env / ".config/systemd").exists()
 
