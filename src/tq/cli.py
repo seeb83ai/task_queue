@@ -98,7 +98,7 @@ def main(argv=None):
         print(f"http://{f'[{host}]' if ':' in host else host}:{port}/?key={web.token(db)}")
         return EXIT_OK
     if args.cmd == "serve":
-        from tq import agents, daemon, web
+        from tq import agents, daemon, recovery, web
         from tq.steps import implement
         if reason := implement.probe_sandbox(cfg):
             print(f"repo checks need bubblewrap: {reason}. Install bubblewrap or set workflow.check_sandbox: false "
@@ -112,11 +112,11 @@ def main(argv=None):
         if held is None:
             print(f"tq serve already runs for {db_path} (lock {db_path}.lock)", file=sys.stderr)
             return EXIT_INVALID
-        if reason := agents.probe_sandbox(cfg, db_path, config.path()):
+        recovery.clear_hold(db)   # a restart is the fix for a missing token; a still broken environment sets it again
+        if reason := agents.probe_sandbox(cfg, db_path, config.path()):   # runtime problem: hold starts, do not exit
+            recovery.hold(db, recovery.classify(reason) or "env_sandbox", reason)
             print(f"agents cannot run Bash in Claude's sandbox: {reason}\n"
-                  "Start `tq serve` (and `claude daemon`) from a plain terminal, not from inside a sandboxed session.",
-                  file=sys.stderr)
-            return EXIT_INVALID
+                  "New agent starts wait; tq checks again every minute (see `tq dashboard`).", file=sys.stderr)
         host, port = dashboard_addr(cfg)
         try:
             web.start(db_path, host, port, cfg)

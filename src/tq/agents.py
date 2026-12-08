@@ -112,14 +112,16 @@ def isolation_error(cfg):
             "or agents.sandbox: true when tq and Claude's background service run isolated (see README, Security notes)")
 
 
-def probe_sandbox(cfg, db, config):
+def probe_sandbox(cfg, db, config, always=False):
     """None when an agent can run Bash under Claude's sandbox (or none is configured), else why not.
     One short haiku call: a real session is the only faithful test, bwrap alone passes where `apply-seccomp` fails
-    (nested userns, e.g. a service spawned from inside a sandbox)."""
+    (nested userns, e.g. a service spawned from inside a sandbox). always: probe login and Claude too, with or
+    without a Claude sandbox (the health check of an environment hold)."""
     st = settings(cfg, db)
-    if not (st.get("sandbox") or {}).get("enabled") or sys.platform != "linux":
+    if not always and (not (st.get("sandbox") or {}).get("enabled") or sys.platform != "linux"):
         return None
     prompt = "Run this bash command and reply with its output only: printf 'tq-%s' probe"
+    tqconfig.worktrees(cfg).mkdir(parents=True, exist_ok=True)   # the probe runs where agents run
     try:
         p = subprocess.run(["claude", "-p", "--model", "haiku", "--allowedTools", "Bash", "--settings", json.dumps(st), "--", prompt],
                            cwd=tqconfig.worktrees(cfg), env=environment(cfg, db=db, config=config), stdin=subprocess.DEVNULL,

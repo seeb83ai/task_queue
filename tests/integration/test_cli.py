@@ -436,14 +436,25 @@ def _sandboxed_cfg(env):
         f"service: {{worktrees: {env / 'wt'}}}\nagents: {{claude_settings: {{sandbox: {{enabled: true}}}}}}\n")
 
 
-def test_serve_refuses_when_agents_cannot_run_bash_in_the_sandbox(env, fake_claude, capsys, monkeypatch):
-    from tq import daemon
-    monkeypatch.setattr(daemon, "run", lambda *a: pytest.fail("daemon must not start"))
+def test_serve_holds_agent_starts_when_the_sandbox_probe_fails(env, fake_claude, capsys, monkeypatch):
+    from tq import daemon, recovery, store, web
+    monkeypatch.setattr(daemon, "run", lambda *a: None)
+    monkeypatch.setattr(web, "start", lambda *a: None)
     _sandboxed_cfg(env)
     monkeypatch.setenv("FAKE_CLAUDE_PRINT", "apply-seccomp: write /proc/self/setgroups (nested userns)")
-    assert cli.main(["serve"]) == cli.EXIT_INVALID
-    err = capsys.readouterr().err
-    assert "apply-seccomp" in err and "plain terminal" in err
+    assert cli.main(["serve"]) == cli.EXIT_OK
+    assert "apply-seccomp" in capsys.readouterr().err
+    assert recovery.current_hold(store.connect(env / "tq.db"))["cause"] == "env_sandbox"
+
+
+def test_serve_drops_an_old_hold_when_the_probe_passes(env, fake_claude, monkeypatch):
+    from tq import daemon, recovery, store, web
+    monkeypatch.setattr(daemon, "run", lambda *a: None)
+    monkeypatch.setattr(web, "start", lambda *a: None)
+    _sandboxed_cfg(env)
+    recovery.hold(store.connect(env / "tq.db"), "env_token", "GITHUB_TOKEN is not set")
+    assert cli.main(["serve"]) == cli.EXIT_OK
+    assert recovery.current_hold(store.connect(env / "tq.db")) is None
 
 
 def test_serve_starts_when_the_sandbox_probe_passes(env, fake_claude, monkeypatch):

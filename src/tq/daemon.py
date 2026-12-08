@@ -6,7 +6,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tq import recovery, store
+from tq import health, recovery, store
 from tq.steps import common, implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
@@ -18,7 +18,7 @@ STALE_START = timedelta(minutes=10)
 def steps(cfg):
     poll = cfg.get("service", {}).get("poll_interval_s", 60)
     # ponytail: steps run one after another; long checks in implement delay the others. Thread per step if that hurts.
-    return [("rate-limit", resume_rate_limited, 5), ("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
+    return [("rate-limit", resume_rate_limited, 5), ("health", check_health, 60), ("sync", sync.tick, poll), ("plan", plan.tick, 5), ("implement", implement.tick, 5), ("fix-runs", watch.runs_tick, 5),
             ("watch", watch.tick, poll), ("merge", merge.tick, 5),
             ("sweep", lambda db, cfg: recover(db, STALE_START), 60)]
 
@@ -37,12 +37,23 @@ def run_due(db, cfg, step_list, last, now):
 RATE_LIMIT_RESUME = "You stopped at a rate limit. Continue where you stopped; run tq done when you are finished."
 
 
-def resume(db, cfg, run):
+ENV_RESUME = "The environment works again (Bash and network). Continue where you stopped; run tq done when you are finished."
+
+
+def check_health(db, cfg):
+    """End an environment hold when its check passes, then resume the sessions that waited on it."""
+    for run_id in health.tick(db, cfg):
+        run = db.execute("SELECT * FROM runs WHERE id=? AND result='running'", (run_id,)).fetchone()
+        if run:
+            common.guarded(db, cfg, "resume", run_id, run["task_id"], resume, db, cfg, dict(run), ENV_RESUME)
+
+
+def resume(db, cfg, run, message=RATE_LIMIT_RESUME):
     fn = {"plan": plan.resume, "implement": implement.resume}.get(run["role"], watch.resume_fix)
     # running first: a fast agent's `tq done` must find a running run
     store.update_run(db, run["id"], result="running", ended_at=None)
     try:
-        fn(db, cfg, run, RATE_LIMIT_RESUME)
+        fn(db, cfg, run, message)
     except Exception:
         store.update_run(db, run["id"], result="rate_limited")
         raise

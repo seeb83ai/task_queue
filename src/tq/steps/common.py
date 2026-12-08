@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from string import Template
 
-from tq import agents, platforms, recovery, store, usage
+from tq import agents, health, platforms, recovery, store, usage
 
 WAITING = recovery.WAITING
 # ponytail: counts ticks (~5 s each, fix runs are watched twice per poll); raise it if service restarts take longer
@@ -80,6 +80,8 @@ def watch(db, run, session, *, back_state=None, cfg=None):
     elif session == "waiting":
         if not (task["attention"] or "").startswith(WAITING) and rate_limited(db, run):
             return
+        if cfg is not None:
+            health.on_waiting(db, cfg, run)
         store.update_task(db, task["id"], attention=WAITING + run["session_id"])
     else:
         if rate_limited(db, run):
@@ -127,6 +129,8 @@ def start_blocker(db, cfg, usage_age=60):
     limits = cfg.get("limits", {})
     if store.get_meta(db, "paused"):
         return "paused"
+    if hold := recovery.current_hold(db):
+        return f"environment: {hold['reason'][:100]}"
     if (until := store.get_meta(db, "rate_limited_until")) and until > store.now():
         return f"rate limited until {until}"
     u = usage.usage(max_age=usage_age)
@@ -176,6 +180,8 @@ def guarded(db, cfg, kind, item_id, task_id, fn, *args):
         error = f"{kind} {item_id} failed {count}x: {e}"[:500]
         db.execute("INSERT OR REPLACE INTO failures VALUES (?, ?, ?, ?, ?, ?)", (*key, task_id, count, next_at, error))
         log.warning("%s", error)
+        if env := recovery.classify(str(e)):   # the platform or network is down: hold new agent starts too
+            recovery.hold(db, env, str(e))
         if task_id is not None:
             store.update_task(db, task_id, error=error, **({"attention": error} if count >= cap else {}))
         return

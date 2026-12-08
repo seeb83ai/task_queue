@@ -69,6 +69,8 @@ elif args[:1] == ["rm"]:                      # drop the session from the overvi
 elif "-p" in args:                           # print mode: one structured answer
     if "FAKE_CLAUDE_PRINT" in os.environ:    # plain-text answer (the sandbox probe)
         print(os.environ["FAKE_CLAUDE_PRINT"])
+    elif "printf 'tq-%s' probe" in args[-1]:   # a healthy claude answers the probe
+        print("tq-probe")
     elif os.environ.get("FAKE_CLAUDE_FAIL"):
         print(json.dumps({"is_error": True, "result": os.environ["FAKE_CLAUDE_FAIL"]}))
     else:

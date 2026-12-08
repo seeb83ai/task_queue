@@ -303,7 +303,7 @@ def runs_tick(db, cfg):
     running = [r for role in FIX_ROLES for r in store.running_runs(db, role)]
     watch_runs(db, running, watcher=lambda db, run, sessions: guarded(
         db, cfg, "session", run["id"], run["task_id"],
-        lambda: watch(db, run, agents.status(run["session_id"], sessions))))
+        lambda: watch(db, run, agents.status(run["session_id"], sessions), cfg=cfg)))
     post_replies(db, cfg)
     for run in db.execute(f"SELECT * FROM runs WHERE result='done' AND role IN {FIX_ROLES}").fetchall():
         guarded(db, cfg, "finish", run["id"], run["task_id"], finish_fix, db, cfg, dict(run))
