@@ -137,6 +137,13 @@ def test_state_has_limits_and_usage(server):
     data = json.loads(get(server + "/api/state")[2])
     assert data["limits"]["implement"] == [0, 5]
     assert data["usage"] == {"session_pct": 0.0, "weekly_pct": 0.0} and data["throttled"] is None
+    assert data["retries"] == 3
+
+
+def test_state_shows_an_environment_hold_as_the_reason_for_no_new_sessions(server, env):
+    from tq import recovery
+    recovery.hold(store.connect(env / "tq.db"), "env_auth", "Not logged in")
+    assert "environment: Not logged in" in json.loads(get(server + "/api/state")[2])["throttled"]
 
 
 def raw(url, method, path, headers, body=None):

@@ -122,3 +122,15 @@ test("repoOptions: auto discover first, selected marked, names escaped", async (
   assert.match(html, /a&lt;b/);
   assert.doesNotMatch(repoOptions(["api"], ""), /selected/);
 });
+
+test("a task in backoff shows a quiet retry badge, not an attention", () => {
+  const task = { id: 1, state: "new", attempts: 2, cause: "start_failed", retry_at: "2026-12-08T10:40:00+00:00", attention: null };
+  const now = Date.parse("2026-12-08T10:35:00Z");
+  const [b] = badges({ retries: 3 }, task, now);
+  assert.equal(b.kind, "limited");
+  assert.match(b.text, /^retrying 2\/3 at \d\d:\d\d: start_failed$/);
+  assert.deepEqual(badges({}, { ...task, attention: "asks you" }, now).map(x => x.kind), ["attention"]);   // used up: attention only
+  assert.deepEqual(badges({}, { ...task, retry_at: null }, now), []);
+  assert.deepEqual(badges({}, task, Date.parse("2026-12-08T10:41:00Z")), []);   // the retry time has passed
+  assert.deepEqual(badges({}, { ...task, retry_at: "garbage" }, now), []);
+});

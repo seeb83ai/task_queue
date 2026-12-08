@@ -28,7 +28,11 @@ export function detailActions(task) {
   ];
 }
 
-export function badges(state, task) {
+function retryTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function badges(state, task, now = Date.now()) {
   const run = (state.runs || []).find(r => r.task_id === task.id && r.result === "running");
   return [
     ...(TERMINAL.includes(task.state) && task.state !== "done"
@@ -38,6 +42,8 @@ export function badges(state, task) {
     ...(task.blocked ? [{ kind: "blocked", text: "blocked" }] : []),
     ...(task.paused ? [{ kind: "paused", text: "paused" }] : []),
     ...(task.attention ? [{ kind: "attention", text: task.attention }] : []),
+    ...(!task.attention && Date.parse(task.retry_at) > now   // gone once the retry time has passed or the text is not a date
+      ? [{ kind: "limited", text: `retrying ${task.attempts}/${state.retries ?? 3} at ${retryTime(task.retry_at)}: ${task.cause}` }] : []),
   ];
 }
 

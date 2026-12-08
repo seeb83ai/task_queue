@@ -45,6 +45,7 @@ def state(db, cfg, u):
             "runs": runs, "rate_limited_until": store.get_meta(db, "rate_limited_until"),
             "repos": [r["name"] for r in (cfg or {}).get("repos") or []],
             "paused": bool(store.get_meta(db, "paused")),
+            "retries": ((cfg or {}).get("recovery") or {}).get("retries", 3),
             "limits": {step: [sum(r["role"] in roles for r in running), limits.get(step, DEFAULT_LIMITS[step])]
                        for step, roles in STEP_ROLES.items()},
             "usage": u and {"session_pct": u.session_pct, "weekly_pct": u.weekly_pct},
