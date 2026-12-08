@@ -7,6 +7,14 @@ description: Find tq tasks that are stuck (attention set, planning or implementi
 
 Work in the user's shell. Run `tq` commands yourself. Never push, never force-push, never edit the tq DB by hand.
 
+## 0. What tq does by itself
+
+tq retries transient failures three times (1, 5, 30 min), holds new agent starts while the environment is broken
+(login, sandbox, token, network) and runs one triage agent per stuck task. A task with `attention` is
+therefore one that already needs a decision, or whose triage found no cause. Read the `needs you:` text and the
+notes first; they come from the triage agent. A task with `retry_at` in the future is waiting for its own retry: leave it.
+`tq dashboard` shows the environment hold as the reason for "no new sessions".
+
 ## 1. Find the stuck tasks
 
 ```

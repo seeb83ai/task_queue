@@ -18,7 +18,13 @@ limits:
   on_unknown_usage: stop        # stop: no new sessions when /usage cannot be read; API-key billing needs allow
   max_runs_per_day: 40          # runs started in the last 24 h, all roles
   max_runs_per_task: 15         # runs of one task; at the cap the task needs you, `tq retry` allows more
+  triage: 1                    # triage agents at once (a task whose automatic retries are used up)
   max_open_tasks: 20            # tasks from planning to mergeable; more `new` tasks wait unplanned
+
+# Automatic recovery: a failed start or an exited agent is retried with backoff before it asks you.
+recovery:
+  retries: 3
+  backoff_min: [1, 5, 30]      # minutes before try 1, 2, 3
 
 # Model + effort per agent role. The planner may override `model` per PR in the plan frontmatter.
 models:

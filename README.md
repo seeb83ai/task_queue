@@ -47,6 +47,10 @@ tq approve 7                           # approve a plan (or use the dashboard)
 tq list
 ```
 
+tq recovers from failures by itself: a failed start or an exited agent is retried three times (1, 5, 30 min),
+an environment problem (login, sandbox, token, network) holds new agent starts until a check passes, and a
+triage agent looks at what is left. The inbox should only hold decisions. See SPEC.md, "Failure recovery".
+
 Planning sessions that wait for your answers show up in `claude agents`. Plans need your approval unless
 `workflow.auto_approve_plans` is on. PRs are merged by tq only when `automerge` is on for the repo or instance.
 
