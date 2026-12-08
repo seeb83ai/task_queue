@@ -312,8 +312,8 @@ The `rate-limit` loop runs first in each daemon round, so resumes go before new 
 | GET | `/?key=<web_token>` | login: 303 to `/` with `Set-Cookie: tq_<port>=<token>; HttpOnly; SameSite=Strict; Path=/`; a wrong or empty key is 403 |
 | GET | `/` | `index.html` with the token (cookie needed) |
 | GET | `/dashboard.js` | static |
-| GET | `/api/state` | `{tasks, prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only) plus `"runs/24 h": [runs started in 24 h, max_runs_per_day]`, usage, paused, repos (configured repo names)}` |
-| GET | `/api/tasks/{id}` | task + plan + deps + prs + runs + notes |
+| GET | `/api/state` | `{tasks (each with `ext_url`: ticket web URL or null), prs, runs (running, rate_limited), rate_limited_until, limits: {step: [used, max]} (running runs only) plus `"runs/24 h": [runs started in 24 h, max_runs_per_day]`, usage, paused, repos (configured repo names)}` |
+| GET | `/api/tasks/{id}` | task (with `ext_url`) + plan + deps + prs + runs + notes |
 | POST | `/api/tasks` | `{input, repo?, priority?, plan_mode?}` → same as `tq add` |
 | POST | `/api/tasks/{id}/{action}` | action ∈ accept, reject, approve, replan, retry, unblock, cancel, pause, resume; `priority` with `{priority}` |
 | POST | `/api/pause`, `/api/resume` | global |
@@ -322,7 +322,7 @@ Errors: 400 with `{error}` for an invalid transition or validation error, 403 wh
 
 ## 11. Dashboard
 
-- `dashboard.js` exports pure functions (`columns(state)`, `badges(task)`, `limitsText(state)`, `attachCommand(run)`, `filter(tasks, query)`) plus one `init()` that wires the DOM. `index.html` is markup plus CSS only. The page polls `/api/state` every 3 s.
+- `dashboard.js` exports pure functions (`columns(state)`, `badges(task)`, `linkChips(state, task)`, `prLabel(pr)`, `safeUrl(url)`, `limitsText(state)`, `attachCommand(run)`, `filter(tasks, query)`) plus one `init()` that wires the DOM. `index.html` is markup plus CSS only. The page polls `/api/state` every 3 s. Cards show the ticket ref and the task's PRs/MRs as link chips (only `http(s)` URLs are links; they open in a new tab and do not open the detail panel); the detail panel's ticket ref is a link too.
 - Views: board (columns = states; badges blocked / needs_user / failed / paused), agents (also rate-limited runs, with `rate_limited_until`), PRs, task detail (plan rendered as text, deps as a list, runs, notes), header (limits, daily run cap, usage, global pause).
 - Actions as listed in §10. Input field on top.
 

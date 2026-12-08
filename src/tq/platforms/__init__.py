@@ -8,6 +8,7 @@ from tq.platforms.files import Files
 
 REGISTRY = {"files": Files, "fake": Fake, "github": github.GitHub, "gitlab": gitlab.GitLab, "jira": jira.Jira}
 WEB_HOST = {"github": github.web_host, "gitlab": gitlab.web_host}
+ISSUE_LINK = {"github": github.issue_url, "gitlab": gitlab.issue_url, "jira": jira.issue_url}
 ISSUE_URL = re.compile(r"^https?://([^/\s]+)/(.+?)/(?:-/)?issues/(\d+)$")
 JIRA_KEY = re.compile(r"^([A-Z][A-Z0-9]+)-\d+$")
 PROJECT_REF = re.compile(r"^([\w.-]+(?:/[\w.-]+)+)#(\d+)$")
@@ -28,6 +29,17 @@ def token(inst, default_env):
 
 class PlatformError(RuntimeError):
     pass
+
+
+def ticket_url(cfg, instance, ref):
+    """Web URL of a ticket, computed from config alone (no platform object, no token); None if there is none."""
+    inst = (cfg.get("instances") or {}).get(instance)
+    if not ref or not inst or inst.get("type") not in ISSUE_LINK:
+        return None
+    try:
+        return ISSUE_LINK[inst["type"]](inst, ref)
+    except (KeyError, ValueError):
+        return None
 
 
 def get(cfg, name):

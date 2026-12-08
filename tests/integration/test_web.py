@@ -400,3 +400,13 @@ def test_post_invalid_is_400(server, body):
     with pytest.raises(urllib.error.HTTPError) as e:
         post(server + "/api/tasks", body)
     assert e.value.code == 400
+
+
+def test_ext_url_in_state_and_detail(server, env):
+    db = store.connect(env / "tq.db")
+    tid = store.add_task(db, title="t", source="user", state="new", instance="github", ext_ref="o/r#5")
+    db.commit()
+    tasks = {t["title"]: t for t in json.loads(get(server + "/api/state")[2])["tasks"]}
+    assert tasks["t"]["ext_url"] == "https://github.com/o/r/issues/5" and tasks["hello"]["ext_url"] is None
+    assert json.loads(get(server + f"/api/tasks/{tid}")[2])["ext_url"] == "https://github.com/o/r/issues/5"
+    assert json.loads(get(server + "/api/tasks/1")[2])["ext_url"] is None

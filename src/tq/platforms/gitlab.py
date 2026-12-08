@@ -174,5 +174,11 @@ class GitLab:
         return not native
 
 
+def issue_url(inst, ref):
+    """Web URL of an issue ref `group/project#iid`; ValueError for a ref that does not parse."""
+    project, iid = ref.rsplit("#", 1)
+    return f"{inst.get('url', 'https://gitlab.com').rstrip('/')}/{project}/-/issues/{int(iid)}"
+
+
 def web_host(inst):
     return re.sub(r"^https?://", "", inst.get("url", "https://gitlab.com")).split("/")[0]

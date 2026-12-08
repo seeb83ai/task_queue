@@ -40,7 +40,8 @@ def state(db, cfg, u):
     limits = (cfg or {}).get("limits", {})
     runs = [r for r in store.list_table(db, "runs") if r["result"] in ("running", "rate_limited")]
     running = [r for r in runs if r["result"] == "running"]
-    tasks = [t | {"blocked": store.is_blocked(db, t["id"])} for t in store.list_tasks(db)]
+    tasks = [t | {"blocked": store.is_blocked(db, t["id"]),
+                  "ext_url": platforms.ticket_url(cfg or {}, t["instance"], t["ext_ref"])} for t in store.list_tasks(db)]
     return {"tasks": tasks, "prs": store.list_table(db, "prs"),
             "runs": runs, "rate_limited_until": store.get_meta(db, "rate_limited_until"),
             "repos": [r["name"] for r in (cfg or {}).get("repos") or []],
@@ -168,7 +169,8 @@ def start(db_path, host, port, cfg=None):
                     return 200, state(db, cfg or {}, u)
             if m := re.fullmatch(r"/api/tasks/(\d+)", self.path):
                 with contextlib.closing(store.connect(db_path)) as db:
-                    return 200, actions.details(db, int(m[1]))
+                    task = actions.details(db, int(m[1]))
+                    return 200, task | {"ext_url": platforms.ticket_url(cfg or {}, task["instance"], task["ext_ref"])}
             return 404, {"error": "not found"}
 
         def do_POST(self):
