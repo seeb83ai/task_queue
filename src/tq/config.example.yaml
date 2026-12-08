@@ -53,6 +53,10 @@ agents:
       autoAllowBashIfSandboxed: true
       network:
         allowedDomains: [pypi.org, files.pythonhosted.org, registry.npmjs.org]
+        # Set true only where tq serve's probe fails with "apply-seccomp ... nested userns" (Claude's helper
+        # cannot nest inside bubblewrap). It turns off the filter that blocks Unix sockets; tq then hides
+        # docker, ssh-agent, D-Bus and keyring sockets (agents.sockets). Leave false if the probe passes.
+        allowAllUnixSockets: false
   # In auto mode, other commands still reach the classifier: agents can still run tests.
   allowed_tools:
     - "Bash(tq *)"

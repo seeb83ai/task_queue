@@ -289,3 +289,28 @@ def test_rate_limit_reset_none_when_work_went_on_or_no_transcript(tmp_path, monk
     transcript(tmp_path, monkeypatch, limit_line(resetsAt=1794723000), NORMAL)
     assert agents.rate_limit_reset("abcd1234") is None
     assert agents.rate_limit_reset("ffffffff") is None
+
+
+def test_sandbox_settings_hide_existing_sockets_only(tmp_path, monkeypatch):
+    sock = tmp_path / "agent.sock"
+    sock.touch()
+    monkeypatch.setenv("SSH_AUTH_SOCK", str(sock))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "missing"))
+    cfg = {"agents": {"claude_settings": {"sandbox": {"enabled": True, "network": {"allowAllUnixSockets": True}}}}}
+    st = agents.settings(cfg, tmp_path / "tq.db")
+    deny = st["sandbox"]["filesystem"]["denyRead"]
+    assert str(sock) in deny
+    assert not any(d.startswith(str(tmp_path / "missing")) for d in deny)
+    assert st["sandbox"]["network"]["allowAllUnixSockets"] is True
+
+
+def test_socket_hiding_needs_the_flag_and_skips_dangling_links(tmp_path, monkeypatch):
+    (tmp_path / "gone").symlink_to(tmp_path / "missing-target")
+    monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "gone"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "none"))
+    on = {"agents": {"claude_settings": {"sandbox": {"enabled": True, "network": {"allowAllUnixSockets": True}}}}}
+    assert not any(str(tmp_path) in d for d in agents.settings(on, tmp_path / "tq.db")["sandbox"]["filesystem"]["denyRead"])
+    monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "real"))
+    (tmp_path / "real").touch()
+    off = {"agents": {"claude_settings": {"sandbox": {"enabled": True}}}}
+    assert str(tmp_path / "real") not in agents.settings(off, tmp_path / "tq.db")["sandbox"]["filesystem"]["denyRead"]

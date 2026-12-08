@@ -45,6 +45,20 @@ def command(cfg, *, name, prompt, model, effort, add_dirs=(), resume=None, setti
     return argv + ["-n", name, prompt]
 
 
+def sockets():
+    """Host sockets that give root or the user's logins to whoever connects (docker, ssh-agent, D-Bus, keyrings).
+    With `network.allowAllUnixSockets` (needed where Claude's seccomp helper cannot start) the filter that blocked
+    them is off, so settings() hides them (only then). Only existing paths: bwrap fails on a missing source."""
+    run = Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent")
+    paths = [Path(p) for p in ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock",
+                               "/run/dbus/system_bus_socket", "/run/systemd/private", "/run/snapd.socket",
+                               "/run/libvirt/libvirt-sock", os.environ.get("SSH_AUTH_SOCK", ""),
+                               os.environ.get("DOCKER_HOST", "").removeprefix("unix://"))]
+    paths += [run / n for n in ("bus", "openssh_agent", "gnupg", "keyring", "podman", "docker.sock", "systemd/private")]
+    # ponytail: a fixed list, not every socket (X11, others); extend it when a new root-equivalent socket shows up
+    return sorted({str(q) for p in paths if p.name for q in (p, p.resolve()) if q.exists()})
+
+
 def settings(cfg, db):
     """agents.claude_settings, plus tq's additions when Claude's sandbox is on (SPEC.md, "Claude sandbox")."""
     s = copy.deepcopy((cfg.get("agents") or {}).get("claude_settings") or {})
@@ -54,13 +68,14 @@ def settings(cfg, db):
     if not sb.get("enabled"):
         return s
     sb["failIfUnavailable"], sb["allowUnsandboxedCommands"] = True, False
+    unix = (sb.get("network") or {}).get("allowAllUnixSockets")
     fs = sb.setdefault("filesystem", {})
     # ponytail: <repo>/.git assumes a normal clone; use `git rev-parse --git-common-dir` if a bare or linked repo is configured
     gits = [r["path"] / ".git" for r in tqconfig.repos(cfg).values() if (r["path"] / ".git").exists()]
     hooks = [p for g in gits for p in (g / "hooks", g / "config") if p.exists()]
     for key, add in (("allowWrite", [Path(db).parent, *gits]), ("denyWrite", hooks),
                      ("denyRead", [*(Path(CLAUDE_OWN.get(p, p)).expanduser() for p in tqconfig.CREDENTIAL_PATHS),
-                                   tqconfig.path().parent / "env"])):
+                                   tqconfig.path().parent / "env", *(sockets() if unix else [])])):
         fs[key] = [*fs.get(key, []), *map(str, add)]
     s["sandbox"] = sb
     return s
