@@ -108,11 +108,11 @@ workflow:
   fix_rounds_per_pr: 5         # step 4: max agent rounds per PR, then needs_user
   ci_none_grace_s: 600         # no CI (or GitHub startup_failure) on a new head after this -> note, one re-run of startup_failure, keeps polling
   item_retries: 5              # one failing PR/run/reply/ticket: retries with backoff, then needs_user
-  pr_draft_until_ci_green: true
+  pr_draft_until_ci_green: true   # false: open PRs ready for review at once (reviewers are notified before CI); merge still waits for green CI
   branch_pattern: "tq/{key}-{slug}"
 
 priority:
-  default: P2                  # P0 (highest) .. P3
+  default: P2                  # P0 (highest) .. P3; for new tasks without --priority or a tracker priority
 
 # One entry per server. Repos are matched to an instance by the host in `git remote`.
 instances:

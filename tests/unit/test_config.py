@@ -60,3 +60,11 @@ def test_check_network_false_needs_check_sandbox(env):
     with pytest.raises(config.ConfigError, match="offline-repo"):
         load_net(env, False)
     assert load_net(env, True)
+
+
+def test_invalid_default_priority_is_refused(env):
+    (env / "config.yaml").write_text(yaml.safe_dump({"priority": {"default": "P9"}}))
+    with pytest.raises(config.ConfigError, match="priority.default"):
+        config.load()
+    (env / "config.yaml").write_text(yaml.safe_dump({"priority": {"default": "P1"}}))
+    assert config.load()["priority"]["default"] == "P1"

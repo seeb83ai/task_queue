@@ -68,12 +68,25 @@ def opens(d, h):
     return d == "*" or d == h or (d.startswith("*.") and (h == d[2:] or h.endswith(d[1:])))
 
 
+PRIORITIES = ("P0", "P1", "P2", "P3")
+
+
+def default_priority(cfg):
+    return ((cfg or {}).get("priority") or {}).get("default") or "P2"
+
+
+def draft_until_green(cfg):
+    return ((cfg or {}).get("workflow") or {}).get("pr_draft_until_ci_green", True) is not False
+
+
 def validate(cfg):
     """Refuse sandbox allowedDomains that open a host where an instance token works. Lists every bad entry."""
     offline = [r.get("name") for r in cfg.get("repos") or [] if r.get("check_network", True) is False]
     if offline and not (cfg.get("workflow") or {}).get("check_sandbox", True):
         raise ConfigError(f"repos {', '.join(map(str, offline))}: check_network: false needs the check sandbox. "
                           "Set workflow.check_sandbox: true or remove check_network: false.")
+    if default_priority(cfg) not in PRIORITIES:
+        raise ConfigError(f"priority.default: {default_priority(cfg)!r} must be one of P0, P1, P2, P3")
     sb = ((cfg.get("agents") or {}).get("claude_settings") or {}).get("sandbox") or {}
     domains = [str(d).lower() for d in (sb.get("network") or {}).get("allowedDomains") or []]
     hosts = sorted(token_hosts(cfg))

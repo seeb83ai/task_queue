@@ -20,7 +20,7 @@ class NotFound(LookupError):
     pass
 
 
-PRIORITIES = ("P0", "P1", "P2", "P3")
+PRIORITIES = config.PRIORITIES
 
 
 def add(db, text, *, priority=None, proposed=False, source=None, repo=None, cfg=None, plan_mode=None):
@@ -47,11 +47,11 @@ def add(db, text, *, priority=None, proposed=False, source=None, repo=None, cfg=
                          (source, title, *open_states)).fetchone()
         if dup:
             raise Invalid(f"duplicate of open task {dup[0]}")
-    return store.add_task(db, title=title, body=text, source=source, priority=priority or "P2", repo=repo, state=state,
+    return store.add_task(db, title=title, body=text, source=source, priority=priority or config.default_priority(cfg), repo=repo, state=state,
                           plan_mode=plan_mode)
 
 
-def import_ticket(db, cfg, instance, ref, *, source, state, repo=None, priority="P2"):
+def import_ticket(db, cfg, instance, ref, *, source, state, repo=None, priority=None):
     found = db.execute("SELECT id FROM tasks WHERE instance=? AND ext_ref=?", (instance, ref)).fetchone()
     if found:
         raise Invalid(f"{ref} already imported as task {found[0]}")
@@ -73,7 +73,7 @@ def import_ticket(db, cfg, instance, ref, *, source, state, repo=None, priority=
         if repo is None:
             attention = f"no repo for {ref.split('-')[0]}: add it to project_repos of instance {instance}"
     tid = store.add_task(db, title=t.title, body=t.body, source=source, state=state, repo=repo, attention=attention,
-                         priority=t.priority or priority, tracker_priority=t.priority, instance=instance, ext_ref=ref, content_hash=t.content_hash,
+                         priority=t.priority or priority or config.default_priority(cfg), tracker_priority=t.priority, instance=instance, ext_ref=ref, content_hash=t.content_hash,
                          refreshed_state=state,
                          kind="epic" if t.is_epic else "task")
     if gated:
