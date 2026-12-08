@@ -29,7 +29,19 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "config.yaml"))
     monkeypatch.setenv("TQ_DB", str(tmp_path / "tq.db"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
-    return tmp_path
+    from tq import store
+    opened, real = [], store.connect
+
+    def connect(*a, **kw):
+        opened.append(real(*a, **kw))
+        return opened[-1]
+    monkeypatch.setattr(store, "connect", connect)
+    yield tmp_path
+    for db in opened:       # three fds per connection (db, wal, shm): the suite would hit a 1024 fd limit
+        try:
+            db.close()
+        except Exception:   # noqa: BLE001 – a test may have closed it
+            pass
 
 
 import json
