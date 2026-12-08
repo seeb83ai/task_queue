@@ -172,6 +172,22 @@ def test_red_checks_resume_stores_new_session_and_stops_old(env, setup, fake_cla
     assert db.execute("SELECT result FROM runs WHERE id=?", (run["id"],)).fetchone()[0] == "running"
 
 
+def test_red_checks_with_gone_session_start_a_new_one(env, setup, fake_claude):
+    db, cfg, tid, fake = setup
+    fake_claude.behave('case "$FAKE_PROMPT" in *"checks failed"*) sleep 5 ;; '
+                       '*) cd api && git commit -q --allow-empty -m wip && tq done ;; esac')
+    implement.tick(db, cfg)
+    old = db.execute("SELECT session_id FROM runs WHERE task_id=?", (tid,)).fetchone()[0]
+    fake_claude.wait_idle()
+    fake_claude.forget(old)                                       # `claude rm`, or the service lost it
+    implement.tick(db, cfg)                                       # red checks: the session to resume is gone
+    run = db.execute("SELECT * FROM runs WHERE task_id=?", (tid,)).fetchone()
+    assert run["session_id"] not in (None, old) and run["result"] == "running"
+    new = [c["argv"] for c in fake_claude.calls() if "--bg" in c["argv"]][-1]
+    assert "--resume" not in new and "test -f ok.txt" in new[-1] and "# Task" in new[-1]
+    assert not store.get_task(db, tid)["error"]
+
+
 def test_hanging_check_times_out_and_tick_continues(env, setup, fake_claude):
     db, cfg, tid, fake = setup
     cfg["workflow"]["check_timeout"] = 1
@@ -372,7 +388,7 @@ def test_failed_resume_backs_off_one_run_only(env, cfg, monkeypatch):
         db.execute("INSERT INTO runs (task_id, role, result, attempts, session_id, started_at, ended_at) VALUES (?, 'implement', 'done', 0, ?, '2024-01-01T00:00:00+00:00', '2024-01-01T00:00:00+00:00')", (tid, f"old{n}"))
         ids.append(tid)
     monkeypatch.setattr(implement, "run_checks", lambda *a: "red")
-    monkeypatch.setattr(implement, "worktrees", lambda *a: ["/tmp"])
+    monkeypatch.setattr(implement, "worktrees", lambda *a: ("/tmp", {}))
     monkeypatch.setattr(agents, "list_sessions", lambda: {})
     calls = []
 

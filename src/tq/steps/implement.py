@@ -48,13 +48,18 @@ def start(db, cfg, task, run_id):
     model, effort = config.model(cfg, "implement")
     model = next((p["model"] for p in plan_of(task).prs if p.get("model")), model)
     store.update_run(db, run_id, model=model)
-    checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
     return agents.start(
         cfg, cwd=config.session_dir(cfg, name), run_id=run_id, db=db_file(db), config=config.path(),
         name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
-        prompt=render("implement", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none)",
-                      plan=task["plan_md"] or task["body"], notes=notes(db, task["id"]), checks=checks,
-                      worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items())))
+        prompt=implement_prompt(db, cfg, task, paths))
+
+
+def implement_prompt(db, cfg, task, paths):
+    repos = config.repos(cfg)
+    checks = "\n".join(f"- {n}: `{c}`" for n in paths for c in repos[n].get("checks", [])) or "(none configured)"
+    return render("implement", task_id=task["id"], title=task["title"], ext_ref=task["ext_ref"] or "(none)",
+                  plan=task["plan_md"] or task["body"], notes=notes(db, task["id"]), checks=checks,
+                  worktrees="\n".join(f"- {n}: {p}" for n, p in paths.items()))
 
 
 BWRAP = ["bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"]
@@ -199,10 +204,11 @@ def resume(db, cfg, run, message):
     """Resume the implement session with a message; stores and returns the new session id."""
     task = store.get_task(db, run["task_id"])
     model, effort = config.model(cfg, "implement")
-    sid = agents.start(cfg, cwd=config.session_dir(cfg, worktrees(cfg, task, task_prs(db, task["id"]))[0]),
+    name, paths = worktrees(cfg, task, task_prs(db, task["id"]))
+    sid = agents.start(cfg, cwd=config.session_dir(cfg, name),
                        run_id=run["id"], db=db_file(db), config=config.path(),
                        name=f"tq#{task['id']} impl · {task['title'][:40]}", model=model, effort=effort,
-                       resume=run["session_id"], prompt=message)
+                       resume=run["session_id"], prompt=message, fresh_prompt=implement_prompt(db, cfg, task, paths))
     store.update_run(db, run["id"], session_id=sid)
     return sid
 

@@ -134,7 +134,8 @@ def probe_sandbox(cfg, db, config, always=False):
 
 def start(cfg, *, cwd, run_id, db, config, **kw):
     """Start (or resume) a background session; returns the short session id.
-    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id:
+    Resuming stops the old session; the CLI starts a new one, so callers must store the returned id.
+    With `fresh_prompt`, a resume of a session that is gone starts a new one with fresh_prompt + prompt:
     agent `tq` calls find their run by that id (CLAUDE_CODE_SESSION_ID[:8] = runs.session_id)."""
     if err := isolation_error(cfg):
         raise AgentError(err)
@@ -144,6 +145,9 @@ def start(cfg, *, cwd, run_id, db, config, **kw):
         if missing:
             raise AgentError(f"agents.claude_settings.sandbox needs bwrap and socat on PATH (missing: {', '.join(missing)}); "
                              "apt install bubblewrap socat")
+    fresh = kw.pop("fresh_prompt", None)
+    if kw.get("resume") and fresh and not exists(kw["resume"]):   # session removed or lost: start over, the worktree keeps the work
+        kw["prompt"], kw["resume"] = f"{fresh}\n\n# Why you start fresh\nYour earlier session is gone. Continue from the worktree.\n\n{kw['prompt']}", None
     if kw.get("resume"):   # a failed stop leaves the old session running: never start a second agent in its worktree
         p = subprocess.run(["claude", "stop", kw["resume"]], capture_output=True, text=True)
         if p.returncode != 0:
