@@ -7,27 +7,48 @@ import httpx
 from tq import config, git, platforms, store
 from tq.steps import watch
 from tq.steps import common
-from tq.steps.common import emit, guarded
+from tq.steps.common import emit, guarded, log, setting
 from tq.steps.implement import blocked
-
-
-def setting(cfg, repo, key, default):
-    return repo.get(key, cfg["instances"].get(repo.get("instance"), {}).get(key, default))
 
 
 REFUSALS = 5   # 405/409 rounds (merge -> watcher -> merge) before the task needs the user
 
 
+def waits_in_queue(db, pr):
+    """A native merge request is pending in the repo, or an earlier PR of the repo has a rebase agent."""
+    return db.execute("""SELECT 1 FROM prs WHERE repo=? AND state='mergeable' AND merge_requested_at IS NOT NULL
+                         UNION ALL
+                         SELECT 1 FROM runs r JOIN prs p2 ON p2.id=r.pr_id JOIN tasks t2 ON t2.id=p2.task_id
+                         WHERE r.role='fix_rebase' AND r.result IN ('running','rate_limited')
+                         AND p2.repo=? AND p2.id!=? AND (t2.priority, t2.id, p2.id) < (?, ?, ?)""",
+                      (pr["repo"], pr["repo"], pr["id"], pr["priority"], pr["task_id"], pr["id"])).fetchone()
+
+
 def merge_ready(db, cfg):
-    for pr in db.execute("""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
+    """Merge queue per repo in (priority, task id, PR id) order: at most one merge per repo per tick,
+    only PRs whose head contains the newest default branch."""
+    busy = set()
+    for pr in db.execute("""SELECT p.*, t.priority FROM prs p JOIN tasks t ON t.id=p.task_id
                             WHERE p.state='mergeable' AND p.merge_requested_at IS NULL AND t.attention IS NULL
-                            ORDER BY p.id""").fetchall():
+                            ORDER BY t.priority, t.id, p.id""").fetchall():
+        if pr["repo"] in busy:
+            continue
         try:
             repo = config.repos(cfg)[pr["repo"]]
             if not setting(cfg, repo, "automerge", False) or blocked(db, pr["task_id"]):
                 continue
             siblings = dict(db.execute("SELECT key, state FROM prs WHERE task_id=?", (pr["task_id"],)).fetchall())
             if any(siblings.get(k) != "merged" for k in json.loads(pr["depends_on"])):
+                continue
+            if waits_in_queue(db, pr):
+                continue
+            try:
+                fresh = git.up_to_date(repo["path"], pr["branch"], repo.get("default_branch", "main"))
+            except git.GitError as e:             # a failed fetch is transient: try again next tick
+                log.warning("merge of %s: up-to-date check failed: %s", pr["url"], e)
+                continue
+            if not fresh:
+                db.execute("UPDATE prs SET state='ready' WHERE id=?", (pr["id"],))   # the watcher rebases it
                 continue
             vcs, project = platforms.get(cfg, repo["instance"]), repo.get("project", pr["repo"])
             st = vcs.status(project, pr["number"], pr["last_seen_comment"])   # prs.state can be a poll old
@@ -56,6 +77,7 @@ def merge_ready(db, cfg):
             continue
         db.execute("UPDATE prs SET merge_requested_at=?, state=? WHERE id=?",
                    (store.now(), "merged" if merged else "mergeable", pr["id"]))
+        busy.add(pr["repo"])
 
 
 def cleanup_pr(cfg, pr):

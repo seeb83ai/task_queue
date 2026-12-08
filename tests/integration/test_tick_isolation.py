@@ -197,6 +197,7 @@ def test_failing_cleanup_does_not_stop_complete(merges, monkeypatch):
     (t1, wt1), (t2, wt2) = make("One"), make("Two")
     fail_on(monkeypatch, git, "remove", lambda repo, wt: wt == wt1)
     merge.tick(db, cfg)
+    merge.tick(db, cfg)                       # one merge per repo per tick
     assert [store.get_task(db, t)["state"] for t in (t1, t2)] == ["done", "done"]
     assert wt1.exists() and not wt2.exists()
     assert "cleanup" in store.get_task(db, t1)["error"]
@@ -209,13 +210,12 @@ def test_failing_dependent_rebase_does_not_stop_others(merges, repo, monkeypatch
     d2, _ = make("Dep two", state="ready", task_state="in_review")
     for d in (d1, d2):
         db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (d, blocker))
-    sh("checkout", "-q", "main", cwd=repo)
-    (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "merged blocker", cwd=repo)
-    sh("push", "-q", "origin", "main", cwd=repo)
+    sh("fetch", "-q", cwd=repo)                  # the fake merge does not move main: fast-forward it like a merge
+    sh("push", "-q", "origin", f"origin/tq/m{blocker}:refs/heads/main", cwd=repo)
     fail_on(monkeypatch, git, "rebase", lambda repo, wt, onto: wt == wt1)
     merge.tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
-    assert "merged blocker" in sh("log", "--format=%s", f"origin/tq/m{d2}", cwd=repo)
+    assert "Blocker" in sh("log", "--format=%s", f"origin/tq/m{d2}", cwd=repo).splitlines()
     assert store.get_task(db, blocker)["state"] == "done"
     assert "rebase" in store.get_task(db, d1)["error"]
 

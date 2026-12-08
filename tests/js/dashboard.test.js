@@ -134,3 +134,11 @@ test("a task in backoff shows a quiet retry badge, not an attention", () => {
   assert.deepEqual(badges({}, task, Date.parse("2026-12-08T10:41:00Z")), []);   // the retry time has passed
   assert.deepEqual(badges({}, { ...task, retry_at: "garbage" }, now), []);
 });
+
+import { rebasesText } from "../../src/tq/static/dashboard.js";
+
+test("rebasesText shows tq's rebases with the agent count", () => {
+  assert.equal(rebasesText({}), "–");
+  assert.equal(rebasesText({ rebases: 2 }), "2");
+  assert.equal(rebasesText({ rebases: 3, rebase_agents: 1 }), "3 (1 agent)");
+});

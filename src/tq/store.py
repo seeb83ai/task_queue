@@ -122,6 +122,9 @@ MIGRATIONS = [
     "ALTER TABLE tasks ADD COLUMN tracker_priority TEXT; UPDATE tasks SET tracker_priority=priority WHERE ext_ref IS NOT NULL;",
     "ALTER TABLE tasks ADD COLUMN cause TEXT; ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0; "
     "ALTER TABLE tasks ADD COLUMN retry_at TEXT;",
+    "ALTER TABLE prs ADD COLUMN rebases INTEGER NOT NULL DEFAULT 0; "
+    "ALTER TABLE prs ADD COLUMN rebase_agents INTEGER NOT NULL DEFAULT 0; "
+    "UPDATE prs SET rebase_agents=(SELECT COUNT(*) FROM runs WHERE runs.pr_id=prs.id AND runs.role='fix_rebase');",
 ]
 
 

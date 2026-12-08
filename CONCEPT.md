@@ -129,7 +129,7 @@ Watches only PRs from the `prs` table.
 |---|---|
 | CI red | Fix agent with the shortened job log |
 | CI green and draft | Mark ready |
-| Branch behind / conflict | The service rebases. Only on conflict does it start an agent. |
+| Branch behind / conflict | The service rebases. Only on conflict does it start an agent, one per repo at a time. In automerge repos tq checks "behind" itself with git. |
 | New human comment (also from the user) | Fix agent. It replies with `tq pr reply`. Unclear comments get a question back. It never resolves threads. |
 | Comment from the service itself, or from a bot not on `bot_allowlist` | Ignore |
 | Approved + CI green + no open threads | Mark the PR mergeable |
@@ -139,7 +139,7 @@ Watches only PRs from the `prs` table.
 - At most `fix_rounds_per_pr`, then `needs_user`.
 
 ### 5. Merge (deterministic, optional)
-- Conditions: `automerge` (repo, otherwise the instance), CI green on the head SHA tq checked (`none` is pending for `ci_none_grace_s`, then a note; tq keeps polling. GitHub `startup_failure` is `infra`: re-run once, never a fix agent), `required_approvals`, no open threads, not blocked, up to date (otherwise rebase + CI), and the `depends_on` order.
+- Conditions: `automerge` (repo, otherwise the instance), CI green on the head SHA tq checked (`none` is pending for `ci_none_grace_s`, then a note; tq keeps polling. GitHub `startup_failure` is `infra`: re-run once, never a fix agent), `required_approvals`, no open threads, not blocked, up to date (otherwise rebase + CI), and the `depends_on` order. PRs of a repo merge one at a time, in task priority order.
 - Every push records the new head SHA from local git, clears CI and sets a `mergeable` PR back to `ready`. Before the merge, tq reads the status again and sends the expected SHA to the platform.
 - `merge_via: native` sets the VCS auto-merge flag. `service` makes tq merge itself. `merge_method` comes from the instance or repo.
 - Without automerge the user merges, and the service detects it when it polls.

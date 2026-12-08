@@ -13,6 +13,11 @@ MAX_MISSES = 5
 log = logging.getLogger("tq")
 
 
+def setting(cfg, repo, key, default):
+    """A repo setting, else the instance's, else default."""
+    return repo.get(key, cfg["instances"].get(repo.get("instance"), {}).get(key, default))
+
+
 def fail_start(db, run_id, task_id, e, back_state=None, cfg=None):
     """A start after claim failed: fail the run, move the task back, show the error."""
     log.error("run %s: start failed", run_id, exc_info=e)
