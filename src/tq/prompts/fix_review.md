@@ -19,6 +19,7 @@ $notes
 - After a code change, reply briefly what you changed.
 - Never resolve review threads: the reviewer does that.
 - Commit in the worktree. Never push: the service pushes and posts your replies.
+- Never rebase or merge the default branch: the service rebases when the PR is behind or conflicts.
 - Write learnings with `tq note "<text>"`.
 - Ideas outside the scope: `tq add --proposed` with this text: line 1 a short title (max 80 characters), a blank line, then 1-3 sentences for a human reader: first WHY, then WHAT. Technical detail can follow. Example:
 tq add "Retry failed PR replies one by one

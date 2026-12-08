@@ -86,17 +86,18 @@ def finish_fix(db, cfg, run):
     pr = dict(db.execute("SELECT * FROM prs WHERE id=?", (run["pr_id"],)).fetchone())
     repo = config.repos(cfg)[pr["repo"]]
     wt = worktree(cfg, pr)
-    if git.rebase_in_progress(wt):
-        store.update_run(db, run["id"], result="failed")
-        agents.stop(run["session_id"], cfg)
-        if run["role"] == "fix_rebase":   # the agent quit mid-rebase: abort it, the watcher retries (round already counted)
-            try:
-                git.run("rebase", "--abort", cwd=wt)
-                return
-            except git.GitError:
-                pass
-        store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
-        return
+    if git.rebase_in_progress(wt):    # the agent quit mid-rebase: its pre-rebase HEAD holds its commits
+        try:
+            git.run("rebase", "--abort", cwd=wt)
+        except git.GitError:
+            store.update_run(db, run["id"], result="failed")
+            store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: rebase still in progress in {wt}")
+            agents.stop(run["session_id"], cfg)
+            return
+        if run["role"] == "fix_rebase":   # the watcher retries (round already counted)
+            store.update_run(db, run["id"], result="failed")
+            agents.stop(run["session_id"], cfg)
+            return
     try:
         sha = git.push(repo["path"], wt, pr["branch"], lease=pr["pushed_sha"] if run["role"] == "fix_rebase" else None)
     except git.GitError as e:
