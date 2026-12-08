@@ -74,6 +74,16 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+export const safeUrl = url => (/^https?:\/\//i.test(url || "") ? url : "");
+
+export const prLabel = pr => `${pr.repo}${(pr.url || "").includes("/merge_requests/") ? "!" : "#"}${pr.number}`;
+
+export function linkChips(state, task) {
+  const chips = task.ext_ref ? [{ kind: "ticket", text: task.ext_ref, url: safeUrl(task.ext_url), title: task.ext_ref }] : [];
+  return chips.concat(prsFor(state, task.id).filter(p => p.number).map(p =>
+    ({ kind: "pr", text: prLabel(p), url: safeUrl(p.url), title: `${p.repo} PR ${p.number} · ${p.state}` })));
+}
+
 export function rebasesText(pr) {
   const n = pr.rebases || 0, a = pr.rebase_agents || 0;
   if (!n && !a) return "–";
@@ -92,6 +102,10 @@ let openTask = null;  // id shown in the detail panel
 const prio = p => `<span class="prio ${esc(p).toLowerCase()}" title="Priority ${esc(p)}"><i><b></b><b></b><b></b></i>${esc(p)}</span>`;
 const chip = b => `<span class="chip ${b.kind}" title="${esc(b.text)}">${esc(b.text)}</span>`;
 
+const linkChip = c => c.url
+  ? `<a class="chip link ${c.kind}" href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title)}">${esc(c.text)}</a>`
+  : `<span class="chip ${c.kind}" title="${esc(c.title)}">${esc(c.text)}</span>`;
+
 function renderBoard(state) {
   const board = document.getElementById("board");
   const scroll = Object.fromEntries([...board.querySelectorAll("[data-column]")].map(c => [c.dataset.column, c.querySelector(".cards").scrollTop]));
@@ -101,7 +115,7 @@ function renderBoard(state) {
       <div class="cards">${c.tasks.map(t => `<article class="card${TERMINAL.includes(t.state) ? " finished" : ""}" data-open="${t.id}" tabindex="0">
         <div class="top"><span class="key">TQ-${t.id}${t.kind === "epic" ? " · epic" : ""}</span>${prio(t.priority)}</div>
         <div class="title">${esc(t.title)}</div>
-        <div class="chips">${t.repo ? chip({ kind: "repo", text: t.repo }) : ""}${badges(state, t).map(chip).join("")}</div>
+        <div class="chips">${t.repo ? chip({ kind: "repo", text: t.repo }) : ""}${linkChips(state, t).map(linkChip).join("")}${badges(state, t).map(chip).join("")}</div>
         ${actionsFor(t).length ? `<div class="card-actions">${actionsFor(t).map(a => button(a, t.id)).join("")}</div>` : ""}
         </article>`).join("")}</div>
     </section>`).join("");
@@ -124,7 +138,7 @@ function renderPrs(state) {
   const open = state.prs.filter(p => ["draft", "ready", "mergeable"].includes(p.state));
   document.getElementById("prs").innerHTML = open.length ? `<table>
     <tr><th>Task</th><th>PR</th><th>State</th><th>CI</th><th>Review</th><th>Rebases</th></tr>
-    ${open.map(p => `<tr><td>#${p.task_id}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a></td>
+    ${open.map(p => `<tr><td>#${p.task_id}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(prLabel(p))}</a></td>
       <td>${esc(p.state)}</td><td>${esc(p.ci || "–")}</td><td>${esc(p.review || "–")}</td>
       <td>${esc(rebasesText(p))}</td></tr>`).join("")}</table>`
     : `<p class="empty">No open PRs</p>`;
@@ -142,7 +156,7 @@ async function renderDetail() {
     <button class="close" data-close>×</button>
     <span class="key">TQ-${t.id}</span>
     <h2>${esc(t.title)}</h2>
-    <div class="meta"><span>${esc(t.state.replace("_", " "))}</span><span>${esc(t.ext_ref || "idea")}</span><span>source ${esc(t.source)}</span></div>
+    <div class="meta"><span>${esc(t.state.replace("_", " "))}</span><span>${safeUrl(t.ext_url) ? `<a href="${esc(t.ext_url)}" target="_blank" rel="noopener">${esc(t.ext_ref)}</a>` : esc(t.ext_ref || "idea")}</span><span>source ${esc(t.source)}</span></div>
     ${t.attention ? `<p class="alert attention">${esc(t.attention)}</p>` : ""}
     ${t.error ? `<p class="alert blocked">${esc(t.error)}</p>` : ""}
     <div class="actions">
@@ -152,7 +166,7 @@ async function renderDetail() {
     </div>
     <h3>Plan</h3><pre>${esc(t.plan_md || t.body)}</pre>
     <h3>Blocked by</h3>${list(t.deps, d => `#${d.blocked_by_id}`)}
-    <h3>PRs</h3>${list(t.prs, p => `${esc(p.repo)} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : ""} · ${esc(p.state)}${rebasesText(p) === "–" ? "" : ` · rebases ${esc(rebasesText(p))}`}`)}
+    <h3>PRs</h3>${list(t.prs, p => `${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(prLabel(p))}</a>` : esc(p.repo)} · ${esc(p.state)}${rebasesText(p) === "–" ? "" : ` · rebases ${esc(rebasesText(p))}`}`)}
     <h3>Runs</h3>${list(t.runs, r => `${esc(r.role)} · ${esc(r.model || "")} · ${esc(r.result)} · ${esc(r.started_at)}`)}
     <h3>Notes</h3>${list(t.notes, n => esc(n.text))}`;
 }
@@ -222,6 +236,7 @@ export async function init() {
     if (e.target.closest("[data-close]")) { openTask = null; return renderDetail(); }
     const copy = e.target.closest("code.copy");
     if (copy) { navigator.clipboard?.writeText(copy.textContent); return; }
+    if (e.target.closest("a[href]")) return;
     const card = e.target.closest("[data-open]");
     if (card) { openTask = card.dataset.open; await renderDetail(); }
   });
@@ -230,7 +245,7 @@ export async function init() {
   });
   document.body.addEventListener("keydown", async e => {
     const card = e.key === "Enter" && e.target.closest("[data-open]");
-    if (card && !e.target.closest("button")) { openTask = card.dataset.open; await renderDetail(); }
+    if (card && !e.target.closest("button") && !e.target.closest("a")) { openTask = card.dataset.open; await renderDetail(); }
     if (e.key === "Escape" && openTask) { openTask = null; await renderDetail(); }
   });
   window.addEventListener("hashchange", showView);

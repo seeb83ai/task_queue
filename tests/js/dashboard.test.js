@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COLUMNS, columns } from "../../src/tq/static/dashboard.js";
+import { COLUMNS, columns, safeUrl, prLabel, linkChips } from "../../src/tq/static/dashboard.js";
 
 test("columns groups tasks by state in pipeline order", () => {
   const cols = columns({ tasks: [
@@ -145,4 +145,34 @@ test("rebasesText shows tq's rebases with the agent count", () => {
   assert.equal(rebasesText({}), "–");
   assert.equal(rebasesText({ rebases: 2 }), "2");
   assert.equal(rebasesText({ rebases: 3, rebase_agents: 1 }), "3 (1 agent)");
+});
+
+test("safeUrl only lets http(s) through", () => {
+  assert.equal(safeUrl("javascript:alert(1)"), "");
+  assert.equal(safeUrl("fake://x"), "");
+  assert.equal(safeUrl(""), "");
+  assert.equal(safeUrl(undefined), "");
+  assert.equal(safeUrl("https://a/b"), "https://a/b");
+});
+
+test("prLabel uses # for GitHub and ! for GitLab MRs", () => {
+  assert.equal(prLabel({ repo: "api", number: 3, url: "https://github.com/o/r/pull/3" }), "api#3");
+  assert.equal(prLabel({ repo: "api", number: 12, url: "https://gl/g/p/-/merge_requests/12" }), "api!12");
+});
+
+test("linkChips: ticket first, PRs without number skipped, unsafe urls get no link", () => {
+  const state = { prs: [
+    { task_id: 1, repo: "api", number: 12, url: "https://github.com/o/r/pull/12", state: "ready" },
+    { task_id: 1, repo: "web", number: null, url: null, state: "planned" },
+    { task_id: 1, repo: "fk", number: 2, url: "fake://x/2", state: "draft" },
+    { task_id: 2, repo: "other", number: 9, url: "https://x/9", state: "ready" },
+  ] };
+  const chips = linkChips(state, { id: 1, ext_ref: "o/r#5", ext_url: "https://github.com/o/r/issues/5" });
+  assert.deepEqual(chips.map(c => [c.kind, c.text, c.url]), [
+    ["ticket", "o/r#5", "https://github.com/o/r/issues/5"],
+    ["pr", "api#12", "https://github.com/o/r/pull/12"],
+    ["pr", "fk#2", ""],
+  ]);
+  assert.equal(chips[1].title, "api PR 12 · ready");
+  assert.deepEqual(linkChips(state, { id: 2 }).map(c => c.kind), ["pr"]);
 });

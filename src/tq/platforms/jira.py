@@ -31,6 +31,10 @@ def text_to_adf(text):
             "content": [{"type": "paragraph", "content": [{"type": "text", "text": p}]} for p in paras]}
 
 
+def issue_url(inst, ref):
+    return f"{inst['url'].rstrip('/')}/browse/{ref}"
+
+
 class Jira:
     def __init__(self, name, inst):
         self.name, self.inst = name, inst
@@ -90,7 +94,7 @@ class Jira:
             status=f["status"]["name"], closed=f["status"].get("statusCategory", {}).get("key") == "done",
             priority=self.inst.get("priorities", {}).get((f.get("priority") or {}).get("name")),
             assignee=assignee.get(uid), author=(f.get("creator") or {}).get(uid),
-            url=f"{self.inst['url'].rstrip('/')}/browse/{ref}", parent=(f.get("parent") or {}).get("key"),
+            url=issue_url(self.inst, ref), parent=(f.get("parent") or {}).get("key"),
             children=children, is_epic=is_epic, editors=editors,
             blocked_by=[lk["inwardIssue"]["key"] for lk in f.get("issuelinks") or []
                         if lk["type"].get("inward") == "is blocked by" and "inwardIssue" in lk],

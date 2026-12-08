@@ -245,6 +245,13 @@ class GitHub:
         return True
 
 
+def issue_url(inst, ref):
+    """Web URL of an issue ref `owner/repo#n`; ValueError for a ref that does not parse."""
+    project, n = ref.rsplit("#", 1)
+    scheme = inst.get("url", "https://api.github.com").split("://")[0]
+    return f"{scheme}://{web_host(inst)}/{project}/issues/{int(n)}"
+
+
 def web_host(inst):
     host = re.sub(r"^https?://", "", inst.get("url", "https://api.github.com")).split("/")[0]
     return host.removeprefix("api.")
