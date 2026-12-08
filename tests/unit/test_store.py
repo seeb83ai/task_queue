@@ -65,12 +65,13 @@ def test_schema_is_migrated_once(tmp_path):
 def test_tracker_priority_backfill(tmp_path):
     path = tmp_path / "t.db"
     raw = sqlite3.connect(path, isolation_level=None)
-    for sql in store.MIGRATIONS[:-2]:
+    n = next(i for i, sql in enumerate(store.MIGRATIONS) if "tracker_priority" in sql)
+    for sql in store.MIGRATIONS[:n]:
         for stmt in sql.split(";"):
             if stmt.strip():
                 raw.execute(stmt)
     raw.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    raw.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(len(store.MIGRATIONS) - 2),))
+    raw.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(n),))
     for ref in ("X-1", None):
         raw.execute("INSERT INTO tasks (title, source, state, priority, ext_ref, created_at, updated_at) "
                     "VALUES ('t', 'user', 'new', 'P0', ?, 'n', 'n')", (ref,))
@@ -131,3 +132,11 @@ def test_transition_loses_race(db, tmp_path, monkeypatch):
     with pytest.raises(store.InvalidTransition):
         store.transition(db, tid, "in_review")
     assert store.get_task(db, tid)["state"] == "cancelled"
+
+
+def test_prs_have_rebase_counters(tmp_path):
+    db = store.connect(tmp_path / "t.db")
+    tid = store.add_task(db, title="t", source="user", state="new")
+    db.execute("INSERT INTO prs (task_id, key, repo, state, depends_on) VALUES (?, 'a', 'api', 'planned', '[]')", (tid,))
+    row = db.execute("SELECT rebases, rebase_agents FROM prs").fetchone()
+    assert tuple(row) == (0, 0)

@@ -29,7 +29,19 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TQ_CONFIG", str(tmp_path / "config.yaml"))
     monkeypatch.setenv("TQ_DB", str(tmp_path / "tq.db"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
-    return tmp_path
+    from tq import store
+    opened, real = [], store.connect
+
+    def connect(*a, **kw):
+        opened.append(real(*a, **kw))
+        return opened[-1]
+    monkeypatch.setattr(store, "connect", connect)
+    yield tmp_path
+    for db in opened:       # three fds per connection (db, wal, shm): the suite would hit a 1024 fd limit
+        try:
+            db.close()
+        except Exception:   # noqa: BLE001 – a test may have closed it
+            pass
 
 
 import json
@@ -152,6 +164,26 @@ def cfg(env, repo):
     }
     (env / "config.yaml").write_text(yaml.safe_dump(c))
     return c
+
+
+def bwrap_works():
+    """False where bwrap cannot start (e.g. inside another sandbox: no nested namespaces)."""
+    if not hasattr(bwrap_works, "ok"):
+        from tq.steps.implement import BWRAP
+        try:
+            bwrap_works.ok = subprocess.run(BWRAP + ["true"], capture_output=True).returncode == 0
+        except OSError:
+            bwrap_works.ok = False
+    return bwrap_works.ok
+
+
+@pytest.fixture(autouse=True)
+def no_nested_bwrap(request, monkeypatch):
+    """Without a working bwrap the checks of integration tests run unsandboxed; tests of the sandbox itself skip."""
+    if "integration" in request.node.path.parts and not bwrap_works():
+        from tq.steps import implement
+        monkeypatch.setattr(implement, "sandbox", lambda cfg, binds, net=True: ["env"])
+        monkeypatch.setattr(implement, "probe_sandbox", lambda cfg: None)
 
 
 @pytest.fixture(autouse=True)

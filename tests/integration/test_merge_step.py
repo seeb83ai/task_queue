@@ -135,12 +135,11 @@ def test_dependents_are_rebased_after_blocker_is_done(setup, repo):
     blocker, _ = task_with_pr("Blocker")
     dependent, wt = task_with_pr("Dependent", key="dep", state="ready", task_state="in_review")
     db.execute("INSERT INTO deps (task_id, blocked_by_id) VALUES (?, ?)", (dependent, blocker))
-    sh("checkout", "-q", "main", cwd=repo)
-    (repo / "new.txt").write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", "merged blocker", cwd=repo)
-    sh("push", "-q", "origin", "main", cwd=repo)
+    sh("fetch", "-q", cwd=repo)                  # the fake merge does not move main: fast-forward it like a merge
+    sh("push", "-q", "origin", f"origin/tq/api-{blocker}:refs/heads/main", cwd=repo)
     merge.tick(db, cfg)
     sh("fetch", "-q", cwd=repo)
-    assert "merged blocker" in sh("log", "--format=%s", f"origin/tq/dep-{dependent}", cwd=repo)
+    assert "Blocker" in sh("log", "--format=%s", f"origin/tq/dep-{dependent}", cwd=repo).splitlines()
 
 
 def test_merge_error_needs_user_and_is_not_retried(setup, monkeypatch):
@@ -260,6 +259,7 @@ def test_parent_completes_when_a_subtask_is_cancelled(setup):
     db.execute("UPDATE tasks SET parent_id=? WHERE id=?", (container, parent))
     actions.cancel(db, b)
     merge.tick(db, cfg)
+    merge.tick(db, cfg)                       # one merge per repo per tick
     assert [store.get_task(db, t)["state"] for t in (a, parent, container)] == ["done", "done", "done"]
 
 
@@ -311,3 +311,67 @@ def test_cancel_closes_open_pr(setup, repo):
     assert fake.prs()[0]["state"] == "closed"
     assert not wt.exists()
     assert sh("ls-remote", "origin", f"tq/api-{tid}", cwd=repo) == ""
+
+
+def advance_main(repo, name="main.txt"):
+    sh("checkout", "-q", "main", cwd=repo)
+    (repo / name).write_text("x\n"); sh("add", ".", cwd=repo); sh("commit", "-qm", f"main {name}", cwd=repo)
+    sh("push", "-q", "origin", "main", cwd=repo)
+
+
+def states(db):
+    return {r["task_id"]: r["state"] for r in store.list_table(db, "prs")}
+
+
+def test_one_merge_per_repo_per_tick(setup):
+    db, cfg, fake, task_with_pr = setup
+    a, _ = task_with_pr("A", key="a")
+    b, _ = task_with_pr("B", key="b")
+    merge.tick(db, cfg)
+    assert sorted(states(db).values()) == ["mergeable", "merged"]
+
+
+def test_merge_order_follows_priority(setup):
+    db, cfg, fake, task_with_pr = setup
+    low, _ = task_with_pr("Low", key="low")
+    high, _ = task_with_pr("High", key="high")
+    db.execute("UPDATE tasks SET priority='P3' WHERE id=?", (low,))
+    db.execute("UPDATE tasks SET priority='P0' WHERE id=?", (high,))
+    merge.tick(db, cfg)
+    assert states(db) == {low: "mergeable", high: "merged"}
+
+
+def test_behind_pr_is_not_merged(setup, repo):
+    db, cfg, fake, task_with_pr = setup
+    tid, _ = task_with_pr("Behind")
+    advance_main(repo)
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[0]
+    assert states(db) == {tid: "ready"}
+
+
+def test_pending_native_merge_blocks_repo(setup):
+    db, cfg, fake, task_with_pr = setup
+    cfg["instances"]["fake"]["merge_via"] = "native"
+    a, _ = task_with_pr("A", key="a")
+    b, _ = task_with_pr("B", key="b")
+    merge.tick(db, cfg)
+    pa = store.list_table(db, "prs")[0]
+    assert (pa["state"], bool(pa["merge_requested_at"])) == ("mergeable", True)
+    merge.tick(db, cfg)
+    assert "merge_requested" not in fake.prs()[1]
+
+
+def test_lower_priority_waits_for_rebase_agent(setup):
+    db, cfg, fake, task_with_pr = setup
+    x, _ = task_with_pr("X", key="x", state="ready", task_state="in_review")
+    y, _ = task_with_pr("Y", key="y")
+    db.execute("UPDATE tasks SET priority='P0' WHERE id=?", (x,))
+    db.execute("UPDATE tasks SET priority='P2' WHERE id=?", (y,))
+    x_pr = store.list_table(db, "prs")[0]["id"]
+    run = store.start_pr_run(db, x, x_pr, "fix_rebase")
+    merge.tick(db, cfg)
+    assert states(db)[y] == "mergeable" and "merge_requested" not in fake.prs()[1]
+    store.update_run(db, run, result="done")
+    merge.tick(db, cfg)
+    assert states(db)[y] == "merged"

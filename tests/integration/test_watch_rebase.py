@@ -200,3 +200,63 @@ def test_rejected_fix_push_counts_the_round(setup, repo, fake_claude):
     assert "push failed" in store.get_task(db, 1)["attention"]
     assert store.list_table(db, "prs")[0]["fix_rounds"] == 1   # else every tick starts a new fix agent
     assert "reviewer review.txt" in remote_log(repo)
+
+
+def pr_row(db, pr_id=1):
+    return db.execute("SELECT * FROM prs WHERE id=?", (pr_id,)).fetchone()
+
+
+def test_behind_main_is_rebased_without_platform_flag(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    cfg["instances"]["fake"]["automerge"] = True
+    advance_main(repo, "other.txt", "x\n")
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg)
+    assert remote_log(repo)[:2] == ["branch change", "main changes other.txt"]
+    assert store.running_runs(db) == []
+    assert pr_row(db)["rebases"] == 1
+
+
+def test_without_automerge_behind_main_is_left_alone(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "other.txt", "x\n")
+    fake.set_pr(1, ci="green")
+    watch.tick(db, cfg)
+    assert "main changes other.txt" not in remote_log(repo)
+    assert pr_row(db)["rebases"] == 0
+
+
+def test_second_conflict_in_repo_waits_for_first_agent(setup, repo, env, fake_claude):
+    db, cfg, fake, wt = setup
+    branch2 = "tq/t2-rebase"
+    t2 = store.add_task(db, title="Rebase me too", source="user", state="in_review", priority="P0",
+                        plan_md="---\nprs: []\n---\n## Spec\nS\n")
+    wt2 = git.worktree(repo, env / "wt" / branch2 / "api", ref="origin/main", branch=branch2)
+    (wt2 / "file.txt").write_text("branch2\n")
+    sh("add", ".", cwd=wt2); sh("commit", "-qm", "branch2 change", cwd=wt2)
+    sha2 = git.push(repo, wt2, branch2)
+    fake.open_pr("acme/api", branch2, "main", "Rebase me too", "", draft=False)
+    db.execute("""INSERT INTO prs (task_id, key, repo, branch, number, url, state, pushed_sha)
+                  VALUES (?, 'api', 'api', ?, 2, 'fake://2', 'ready', ?)""", (t2, branch2, sha2))
+    advance_main(repo, "file.txt", "main\n")
+    fake.set_pr(1, ci="green", conflict=True)
+    fake.set_pr(2, ci="green", conflict=True)
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    [run] = store.running_runs(db)
+    assert (run["role"], run["pr_id"]) == ("fix_rebase", 2)       # P0 task goes first
+    assert not git.rebase_in_progress(wt)
+    assert pr_row(db, 1)["fix_rounds"] == 0
+
+
+def test_rebase_agent_counter(setup, repo, fake_claude):
+    db, cfg, fake, wt = setup
+    advance_main(repo, "file.txt", "main\n")
+    fake.set_pr(1, ci="green", conflict=True)
+    fake_claude.behave('cd api && echo resolved > file.txt && git add file.txt && GIT_EDITOR=true git rebase --continue && tq done')
+    watch.tick(db, cfg)
+    assert (pr_row(db)["rebase_agents"], pr_row(db)["rebases"]) == (1, 0)
+    fake_claude.wait_idle()
+    watch.runs_tick(db, cfg)
+    assert "main changes file.txt" in remote_log(repo)
+    assert (pr_row(db)["rebase_agents"], pr_row(db)["rebases"]) == (1, 1)

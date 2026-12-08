@@ -5,6 +5,7 @@ from datetime import datetime
 
 from tq import actions, agents, config, git, platforms, store
 from tq.plan import PlanError, split
+from tq.steps import common
 from tq.steps.common import log, db_file, fail_start, guarded, may_start, over_task_cap, notes, render, untrusted, watch, watch_runs
 
 ACTIVE = ("draft", "ready", "mergeable")
@@ -36,6 +37,8 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
     run_id = store.start_pr_run(db, task["id"], pr["id"], role)
     if run_id is None:
         return None
+    if role == "fix_rebase":
+        db.execute("UPDATE prs SET rebase_agents=rebase_agents+1 WHERE id=?", (pr["id"],))
     try:
         store.update_run(db, run_id, comment_ids=json.dumps(list(comment_ids)))
         busy = db.execute("SELECT 1 FROM runs WHERE task_id=? AND result IN ('running','rate_limited') AND id!=?", (task["id"], run_id)).fetchone()
@@ -102,7 +105,8 @@ def finish_fix(db, cfg, run):
         agents.stop(run["session_id"], cfg)
         return
     store.new_head(db, pr["id"], sha)
-    db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (sha, pr["id"]))
+    db.execute("UPDATE prs SET pushed_sha=?, rebases=rebases+? WHERE id=?",
+               (sha, int(run["role"] == "fix_rebase"), pr["id"]))
     store.update_run(db, run["id"], result="stopped")   # handled; keeps it out of the next tick
     agents.stop(run["session_id"], cfg)
 
@@ -142,7 +146,7 @@ def poll(db, cfg, pr):
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result IN ('running','rate_limited')", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round
     max_rounds = cfg.get("workflow", {}).get("fix_rounds_per_pr", 5)
-    if st.behind or st.conflict:
+    if st.behind or st.conflict or behind_main(cfg, repo, pr):
         rebase(db, cfg, pr, repo, max_rounds)
         return
     if st.ci in ("none", "infra"):                     # never parks the PR: it stays ready and tq keeps polling
@@ -226,6 +230,19 @@ def mergeable(st, inst):
             and st.open_threads == 0)
 
 
+def behind_main(cfg, repo, pr):
+    """Automerge repos only: the platform may not report 'behind' (GitHub only with required up-to-date branches)."""
+    return (common.setting(cfg, repo, "automerge", False)
+            and not git.up_to_date(repo["path"], pr["branch"], repo.get("default_branch", "main")))
+
+
+def rebase_agent_busy(db, pr):
+    """Another PR of the repo has a fix_rebase agent: one at a time per repo, its merge changes main again."""
+    return db.execute("""SELECT 1 FROM runs r JOIN prs p ON p.id=r.pr_id WHERE r.role='fix_rebase'
+                         AND r.result IN ('running','rate_limited') AND p.repo=? AND p.id!=?""",
+                      (pr["repo"], pr["id"])).fetchone()
+
+
 def rebase(db, cfg, pr, repo, max_rounds):
     """Deterministic rebase + force push; only a conflict needs an agent.
     Refuses when the branch has commits tq did not push: the force-push would drop them."""
@@ -248,12 +265,13 @@ def rebase(db, cfg, pr, repo, max_rounds):
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: push failed: {e}"[:500])
             return
         store.new_head(db, pr["id"], sha)
-        db.execute("UPDATE prs SET pushed_sha=? WHERE id=?", (sha, pr["id"]))
+        db.execute("UPDATE prs SET pushed_sha=?, rebases=rebases+1 WHERE id=?", (sha, pr["id"]))
     elif pr["fix_rounds"] >= max_rounds:
         store.update_task(db, pr["task_id"], attention=f"PR {pr['url']}: {max_rounds} fix rounds used, rebase conflict")
-    elif free_review_slots(db, cfg, pr["task_id"]) > 0:
-        start_fix(db, cfg, pr, "fix_rebase", {"conflicts": "\n".join(f"- {f}" for f in conflicts),
-                                              "onto": f"origin/{repo.get('default_branch', 'main')}"})
+    elif (rebase_agent_busy(db, pr) or free_review_slots(db, cfg, pr["task_id"]) <= 0
+          or not start_fix(db, cfg, pr, "fix_rebase", {"conflicts": "\n".join(f"- {f}" for f in conflicts),
+                                                        "onto": f"origin/{repo.get('default_branch', 'main')}"})):
+        git.run("rebase", "--abort", cwd=wt)   # wait clean, no fix round used: the next poll rebases again
 
 
 def posted(db, instance, c):
@@ -316,6 +334,6 @@ def tick(db, cfg):
     for pr in db.execute(f"""SELECT p.* FROM prs p JOIN tasks t ON t.id=p.task_id
                              WHERE p.state IN {ACTIVE} AND p.number IS NOT NULL
                              AND t.state IN ('in_review','mergeable')
-                             ORDER BY p.id""").fetchall():
+                             ORDER BY t.priority, t.id, p.id""").fetchall():   # merge-queue order
         guarded(db, cfg, "poll", pr["id"], pr["task_id"], poll, db, cfg, dict(pr))
     update_task_states(db)

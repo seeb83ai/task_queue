@@ -95,6 +95,16 @@ def remote_head(repo, branch):
     return run("rev-parse", f"origin/{branch}", cwd=repo)
 
 
+def up_to_date(repo, branch, base):
+    """True when origin/<base> is an ancestor of origin/<branch>, fetched now."""
+    with _locks[str(Path(repo))]:
+        run("fetch", "-q", "origin", cwd=repo)
+    p = _git("merge-base", "--is-ancestor", f"origin/{base}", f"origin/{branch}", cwd=repo)
+    if p.returncode not in (0, 1):
+        raise GitError(f"git merge-base --is-ancestor origin/{base} origin/{branch}: {p.stderr.strip()}")
+    return p.returncode == 0
+
+
 def commits_ahead(path, base):
     return int(run("rev-list", "--count", f"{base}..HEAD", cwd=path))
 

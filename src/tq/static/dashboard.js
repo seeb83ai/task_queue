@@ -74,6 +74,12 @@ export function prsFor(state, taskId) {
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+export function rebasesText(pr) {
+  const n = pr.rebases || 0, a = pr.rebase_agents || 0;
+  if (!n && !a) return "–";
+  return a > 0 ? `${n} (${a} agent)` : String(n);
+}
+
 export function repoOptions(repos, selected = "") {
   return ['<option value="">auto discover</option>', ...repos.map(r =>
     `<option value="${esc(r)}"${r === selected ? " selected" : ""}>${esc(r)}</option>`)].join("");
@@ -117,9 +123,10 @@ function renderAgents(state) {
 function renderPrs(state) {
   const open = state.prs.filter(p => ["draft", "ready", "mergeable"].includes(p.state));
   document.getElementById("prs").innerHTML = open.length ? `<table>
-    <tr><th>Task</th><th>PR</th><th>State</th><th>CI</th><th>Review</th></tr>
+    <tr><th>Task</th><th>PR</th><th>State</th><th>CI</th><th>Review</th><th>Rebases</th></tr>
     ${open.map(p => `<tr><td>#${p.task_id}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a></td>
-      <td>${esc(p.state)}</td><td>${esc(p.ci || "–")}</td><td>${esc(p.review || "–")}</td></tr>`).join("")}</table>`
+      <td>${esc(p.state)}</td><td>${esc(p.ci || "–")}</td><td>${esc(p.review || "–")}</td>
+      <td>${esc(rebasesText(p))}</td></tr>`).join("")}</table>`
     : `<p class="empty">No open PRs</p>`;
 }
 
@@ -145,7 +152,7 @@ async function renderDetail() {
     </div>
     <h3>Plan</h3><pre>${esc(t.plan_md || t.body)}</pre>
     <h3>Blocked by</h3>${list(t.deps, d => `#${d.blocked_by_id}`)}
-    <h3>PRs</h3>${list(t.prs, p => `${esc(p.repo)} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : ""} · ${esc(p.state)}`)}
+    <h3>PRs</h3>${list(t.prs, p => `${esc(p.repo)} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : ""} · ${esc(p.state)}${rebasesText(p) === "–" ? "" : ` · rebases ${esc(rebasesText(p))}`}`)}
     <h3>Runs</h3>${list(t.runs, r => `${esc(r.role)} · ${esc(r.model || "")} · ${esc(r.result)} · ${esc(r.started_at)}`)}
     <h3>Notes</h3>${list(t.notes, n => esc(n.text))}`;
 }
