@@ -76,11 +76,12 @@ def test_waiting_session_needs_user_then_recovers(env, cfg, fake_claude):
     assert store.get_task(db, tid)["attention"] is None
 
 
-def test_exited_without_submit_retries_once_then_needs_user(env, cfg, fake_claude):
+def test_exited_without_submit_retries_with_backoff(env, cfg, fake_claude):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="new")
     fake_claude.behave("true")
     for attempt in range(2):
+        store.update_task(db, tid, retry_at=None)      # the backoff has passed
         plan_step.tick(db, cfg)
         fake_claude.wait_idle()
         sid = store.list_table(db, "runs")[-1]["session_id"]
@@ -89,18 +90,18 @@ def test_exited_without_submit_retries_once_then_needs_user(env, cfg, fake_claud
             plan_step.tick(db, cfg)
     task = store.get_task(db, tid)
     assert [r["result"] for r in store.list_table(db, "runs")] == ["failed", "failed"]
-    assert task["state"] == "new" and "failed" in task["attention"]
-    plan_step.tick(db, cfg)                           # attention set: not claimed again
+    assert task["state"] == "new" and task["attention"] is None and task["attempts"] == 2
+    plan_step.tick(db, cfg)                           # in backoff: not claimed again
     assert len(store.list_table(db, "runs")) == 2
 
 
-def test_start_failure_needs_user(env, cfg, fake_claude, monkeypatch):
+def test_start_failure_is_shown_and_retried(env, cfg, fake_claude, monkeypatch):
     db = store.connect(env / "tq.db")
     tid = store.add_task(db, title="t", source="user", state="new")
     monkeypatch.setenv("FAKE_CLAUDE_FAIL", "Workspace not trusted. Run `claude` in /x once")
     plan_step.tick(db, cfg)
     task = store.get_task(db, tid)
-    assert task["state"] == "new" and "not trusted" in task["attention"]
+    assert task["state"] == "new" and "not trusted" in task["error"] and task["retry_at"]
 
 
 def test_full_mode_prompt_uses_grill_me(env, cfg, fake_claude):
@@ -219,7 +220,7 @@ def test_unexpected_error_after_claim_fails_run_and_resets_task(env, cfg, repo, 
     tid = store.add_task(db, title="Big", source="user", state="new")
     plan_step.tick(db, cfg)
     t = store.get_task(db, tid)
-    assert store.running_runs(db) == [] and t["state"] == "new" and "OSError" in t["attention"]
+    assert store.running_runs(db) == [] and t["state"] == "new" and "OSError" in t["error"] and t["retry_at"]
     assert store.list_table(db, "runs")[0]["result"] == "failed"
 
 

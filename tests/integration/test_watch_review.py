@@ -118,7 +118,7 @@ def test_failed_start_keeps_comments(setup, fake_claude, monkeypatch):
     assert store.list_table(db, "prs")[0]["last_seen_comment"] is None
     assert db.execute("SELECT result FROM runs WHERE role='fix_review'").fetchone()[0] == "failed"
     monkeypatch.delenv("FAKE_CLAUDE_FAIL")
-    store.update_task(db, tid, attention=None)      # fail_start flags the task; the user clears it
+    store.update_task(db, tid, retry_at=None)       # fail_start backs the task off; the backoff passes
     fake_claude.behave("sleep 5")
     watch.tick(db, cfg)
     [run] = store.running_runs(db)

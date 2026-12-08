@@ -6,6 +6,7 @@ from pathlib import Path
 
 STATES = ("proposed", "rejected", "new", "planning", "planned", "approving", "approved",
           "implementing", "in_review", "mergeable", "done", "cancelled", "failed")
+PROGRESS = {"planned", "in_review", "mergeable", "done"}   # a task that reaches one has recovered
 TERMINAL = {"rejected", "done", "cancelled", "failed"}
 DROPPED = {"cancelled", "rejected"}   # a child in these states is not part of the work any more
 DEAD = DROPPED | {"failed"}            # a blocker in these states never becomes done
@@ -119,6 +120,8 @@ MIGRATIONS = [
     "ALTER TABLE deps ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE runs ADD COLUMN misses INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE tasks ADD COLUMN tracker_priority TEXT; UPDATE tasks SET tracker_priority=priority WHERE ext_ref IS NOT NULL;",
+    "ALTER TABLE tasks ADD COLUMN cause TEXT; ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0; "
+    "ALTER TABLE tasks ADD COLUMN retry_at TEXT;",
 ]
 
 
@@ -189,6 +192,9 @@ def transition(db, task_id, to):
                      (to, now(), task_id, task["state"]))   # compare-and-set: other processes write too
     if cur.rowcount == 0:
         raise InvalidTransition(f"task {task_id}: state changed from {task['state']}, not moved to {to}")
+    if to in PROGRESS:   # the step worked: the next failure starts the retry count again
+        db.execute("UPDATE tasks SET error=CASE WHEN cause IS NOT NULL THEN NULL ELSE error END, "
+                   "cause=NULL, attempts=0, retry_at=NULL WHERE id=?", (task_id,))   # error: the one recovery.fail wrote
 
 
 @contextmanager

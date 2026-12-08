@@ -288,7 +288,7 @@ def test_start_fix_worktree_failure_fails_run_and_sets_attention(setup, fake_cla
     watch.tick(db, cfg)
     runs = [r for r in store.list_table(db, "runs") if r["pr_id"] == ghost]
     assert [r["result"] for r in runs] == ["failed"]
-    assert store.get_task(db, tid)["attention"]
+    assert store.get_task(db, tid)["retry_at"]      # retried after the backoff
 
 
 def bg_calls(fake_claude):
@@ -451,5 +451,5 @@ def test_failed_start_stops_other_prs_of_task_in_same_tick(setup, fake_claude):
     runs = store.list_table(db, "runs")
     assert [(r["pr_id"], r["result"]) for r in runs] == [(ghost, "failed")]
     assert bg_calls(fake_claude) == []
-    att = store.get_task(db, tid)["attention"]
-    assert att and "fix rounds" not in att and "no CI" not in att
+    task = store.get_task(db, tid)
+    assert task["retry_at"] and not task["attention"]      # the failed start backs the whole task off

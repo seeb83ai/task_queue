@@ -214,7 +214,7 @@ def tick(db, cfg):
     running = store.running_runs(db, "implement")
     watch_runs(db, running, watcher=lambda db, run, sessions: guarded(
         db, cfg, "session", run["id"], run["task_id"],
-        lambda: watch(db, run, agents.status(run["session_id"], sessions), back_state="approved")))
+        lambda: watch(db, run, agents.status(run["session_id"], sessions), back_state="approved", cfg=cfg)))
     for run in db.execute("""SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
                              WHERE r.role='implement' AND r.result='done' AND t.state='implementing'
                              AND (t.attention IS NULL OR t.attention NOT LIKE ?)""", (PR_FAILED + "%",)).fetchall():
@@ -222,8 +222,9 @@ def tick(db, cfg):
 
     free = cfg.get("limits", {}).get("implement", 5) - len(store.running_runs(db, "implement"))
     rows = db.execute("""SELECT t.id FROM tasks t WHERE t.state='approved' AND t.kind='task' AND t.attention IS NULL
+                         AND (t.retry_at IS NULL OR t.retry_at <= ?)
                          AND t.paused=0 AND EXISTS (SELECT 1 FROM prs p WHERE p.task_id=t.id)
-                         ORDER BY t.priority, t.created_at, t.id""").fetchall()
+                         ORDER BY t.priority, t.created_at, t.id""", (store.now(),)).fetchall()
     for (task_id,) in rows:
         if free <= 0 or not may_start(db, cfg):
             break
@@ -238,4 +239,4 @@ def tick(db, cfg):
             emit(db, cfg, task, "in_progress")
             store.update_run(db, run_id, session_id=start(db, cfg, task, run_id))
         except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
-            fail_start(db, run_id, task_id, e, "approved")
+            fail_start(db, run_id, task_id, e, "approved", cfg)

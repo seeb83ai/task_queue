@@ -339,7 +339,7 @@ def unblock(db, task_id):
 def retry(db, task_id):
     """Clear what stops the steps from picking the task up again."""
     keep = store.get_task(db, task_id)["state"] == "approving"   # error marks a failed approval: approve resumes it
-    store.update_task(db, task_id, attention=None, **({} if keep else {"error": None}))
+    store.update_task(db, task_id, attention=None, cause=None, attempts=0, retry_at=None, **({} if keep else {"error": None}))
     db.execute("UPDATE prs SET fix_rounds=0, pushed_sha=NULL WHERE task_id=?", (task_id,))
     db.execute("DELETE FROM failures WHERE task_id=?", (task_id,))
     db.execute("UPDATE tasks SET run_floor=(SELECT COALESCE(MAX(id), 0) FROM runs WHERE task_id=?) WHERE id=?",

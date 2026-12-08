@@ -62,7 +62,7 @@ def start_fix(db, cfg, pr, role, prompt_values, comment_ids=()):
         store.update_run(db, run_id, session_id=sid)
         return run_id
     except Exception as e:  # noqa: BLE001 – a run without a session is a zombie
-        fail_start(db, run_id, task["id"], e)
+        fail_start(db, run_id, task["id"], e, cfg=cfg)
         return None
 
 
@@ -120,8 +120,8 @@ def poll(db, cfg, pr):
                                                    (pr["task_id"],)).fetchone():
             store.update_task(db, pr["task_id"], attention=f"PR {pr['url']} was closed by hand; retry or cancel")
         return
-    task = db.execute("SELECT attention, paused FROM tasks WHERE id=?", (pr["task_id"],)).fetchone()
-    if task["attention"] or task["paused"]:
+    task = db.execute("SELECT attention, paused, retry_at FROM tasks WHERE id=?", (pr["task_id"],)).fetchone()
+    if task["attention"] or task["paused"] or (task["retry_at"] or "") > store.now():
         return      # SPEC: no step acts on a task with attention or paused; merged/closed above is still tracked
     if st.sha is not None and st.sha != pr["head_sha"]:
         # ticket #63: after our own push the platform can report the old SHA for a while; git is the authority
@@ -137,7 +137,7 @@ def poll(db, cfg, pr):
     st = dataclasses.replace(st, ci=effective_ci(st.ci, pr, cfg))
     db.execute("UPDATE prs SET ci=? WHERE id=?", (st.ci, pr["id"]))
     task = store.get_task(db, pr["task_id"])
-    if task["attention"] or task["paused"]:             # set earlier in this tick, or called from sync.merged_now
+    if task["attention"] or task["paused"] or (task["retry_at"] or "") > store.now():   # set earlier in this tick, or called from sync.merged_now
         return
     if db.execute("SELECT 1 FROM runs WHERE pr_id=? AND result IN ('running','rate_limited')", (pr["id"],)).fetchone():
         return                                          # one fix at a time; new events wait for the next round

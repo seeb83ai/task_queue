@@ -65,12 +65,12 @@ def test_schema_is_migrated_once(tmp_path):
 def test_tracker_priority_backfill(tmp_path):
     path = tmp_path / "t.db"
     raw = sqlite3.connect(path, isolation_level=None)
-    for sql in store.MIGRATIONS[:-1]:
+    for sql in store.MIGRATIONS[:-2]:
         for stmt in sql.split(";"):
             if stmt.strip():
                 raw.execute(stmt)
     raw.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    raw.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(len(store.MIGRATIONS) - 1),))
+    raw.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(len(store.MIGRATIONS) - 2),))
     for ref in ("X-1", None):
         raw.execute("INSERT INTO tasks (title, source, state, priority, ext_ref, created_at, updated_at) "
                     "VALUES ('t', 'user', 'new', 'P0', ?, 'n', 'n')", (ref,))

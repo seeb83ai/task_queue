@@ -335,7 +335,8 @@ def test_unexpected_error_after_claim_fails_run_and_resets_task(setup, fake_clau
     cfg["repos"] = []                               # the plan names a repo that is gone: KeyError
     implement.tick(db, cfg)
     t = store.get_task(db, tid)
-    assert store.running_runs(db) == [] and t["state"] == "approved" and "KeyError" in t["attention"]
+    assert store.running_runs(db) == [] and t["state"] == "approved"
+    assert t["cause"] == "start_failed" and "KeyError" in t["error"] and t["retry_at"]   # retried with backoff, then asks
 
 
 def test_one_tick_does_not_overshoot_daily_cap(env, setup, fake_claude):

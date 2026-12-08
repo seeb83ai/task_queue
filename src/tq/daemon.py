@@ -6,7 +6,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tq import store
+from tq import recovery, store
 from tq.steps import common, implement, merge, plan, sync, watch
 
 log = logging.getLogger("tq")
@@ -70,9 +70,9 @@ def recover(db, older_than=timedelta(0)):
                           (cutoff,)).fetchall():
         store.update_run(db, run["id"], result="failed")
         task = store.get_task(db, run["task_id"])
-        store.update_task(db, task["id"], attention=f"run {run['id']} ({run['role']}) never got a session; retry")
         if run["role"] in RESUME_STATE and task["state"] == RESUME_STATE[run["role"]][0]:
             store.transition(db, task["id"], RESUME_STATE[run["role"]][1])
+        recovery.fail(db, None, task["id"], f"run {run['id']} ({run['role']}) never got a session", "no_session")
 
 
 def lock(db_path):

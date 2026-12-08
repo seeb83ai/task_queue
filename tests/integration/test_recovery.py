@@ -31,7 +31,7 @@ def test_crash_between_claim_and_start_is_reset(env, cfg):
     daemon.recover(db)
     assert store.get_task(db, tid)["state"] == "new"
     assert store.list_table(db, "runs")[0]["result"] == "failed"
-    assert "never got a session" in store.get_task(db, tid)["attention"]
+    assert "never got a session" in store.get_task(db, tid)["error"]
 
 
 def test_sweep_fails_only_stale_zombies(env, cfg):
@@ -43,7 +43,7 @@ def test_sweep_fails_only_stale_zombies(env, cfg):
     ago = (datetime.now(UTC) - timedelta(minutes=11)).isoformat(timespec="seconds")
     store.update_run(db, r_old, started_at=ago)
     daemon.recover(db, daemon.STALE_START)
-    assert store.get_task(db, old)["state"] == "new" and store.get_task(db, old)["attention"]
+    assert store.get_task(db, old)["state"] == "new" and store.get_task(db, old)["retry_at"]
     assert [r["task_id"] for r in store.running_runs(db)] == [new]
 
 
