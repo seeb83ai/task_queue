@@ -153,9 +153,26 @@ def test_red_ci_starts_fix_agent_then_pushes(setup, fake_claude, repo):
     assert any(c["argv"][:1] == ["stop"] for c in fake_claude.calls())
 
 
+def _run(db, tid, sid, role="implement", pr=None, result="done", uuid=True):
+    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, session_uuid, started_at, result) VALUES (?, ?, ?, ?, ?, 'x', ?)",
+               (tid, pr, role, sid, sid + "-0000-4000-8000-000000000000" if uuid else None, result))
+
+
+def test_fix_resumes_the_implement_session_after_claude_rm(setup, fake_claude):
+    db, cfg, tid, pr, fake, _ = setup
+    _run(db, tid, "impl0001")
+    fake_claude.transcript("impl0001")          # removed from `claude agents`, the conversation stays
+    fake.set_pr(1, ci="red", log="boom")
+    fake_claude.behave("sleep 5")
+    watch.tick(db, cfg)
+    assert _resumed(fake_claude) == "impl0001-0000-4000-8000-000000000000"
+    run = db.execute("SELECT session_id, session_uuid FROM runs WHERE role='fix_ci'").fetchone()
+    assert run["session_uuid"] == run["session_id"] + "-0000-4000-8000-000000000000"
+
+
 def test_fix_resumes_implement_session_when_free(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    _run(db, tid, "impl0001")
     fake_claude.add("impl0001")
     fake.set_pr(1, ci="red", log="boom")
     fake_claude.behave("sleep 5")
@@ -174,7 +191,7 @@ def _transcript(tmp_path, monkeypatch, tokens):
 
 def test_fix_starts_fresh_when_the_session_context_is_too_big(setup, fake_claude, tmp_path, monkeypatch):
     db, cfg, tid, pr, fake, _ = setup
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    _run(db, tid, "impl0001")
     fake_claude.add("impl0001")
     _transcript(tmp_path, monkeypatch, 100_001)
     fake.set_pr(1, ci="red", log="boom")
@@ -187,7 +204,7 @@ def test_fix_starts_fresh_when_the_session_context_is_too_big(setup, fake_claude
 
 def test_fix_resumes_a_session_at_the_limit(setup, fake_claude, tmp_path, monkeypatch):
     db, cfg, tid, pr, fake, _ = setup
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
+    _run(db, tid, "impl0001")
     fake_claude.add("impl0001")
     _transcript(tmp_path, monkeypatch, 100_000)
     fake.set_pr(1, ci="red", log="boom")
@@ -197,10 +214,10 @@ def test_fix_resumes_a_session_at_the_limit(setup, fake_claude, tmp_path, monkey
 
 
 def _two_sessions(db, tid, pr, fake_claude, listed):
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'impl0001', 'x', 'done')", (tid,))
-    db.execute("INSERT INTO runs (task_id, pr_id, role, session_id, started_at, result) VALUES (?, ?, 'fix_ci', 'fix00001', 'x', 'stopped')", (tid, pr))
+    _run(db, tid, "impl0001")
+    _run(db, tid, "fix00001", "fix_ci", pr, "stopped")
     for s in listed:
-        fake_claude.add(s)
+        fake_claude.transcript(s)
     fake_claude.behave("sleep 5")
 
 
@@ -217,7 +234,7 @@ def test_fix_resumes_the_newest_fix_session(setup, fake_claude):
     assert _resumed(fake_claude) == "fix00001-0000-4000-8000-000000000000"
 
 
-def test_fix_falls_back_to_an_older_listed_session(setup, fake_claude):
+def test_fix_falls_back_when_the_newer_candidate_has_no_transcript(setup, fake_claude):
     db, cfg, tid, pr, fake, _ = setup
     _two_sessions(db, tid, pr, fake_claude, ["impl0001"])
     fake.set_pr(1, ci="red", log="boom")
@@ -225,9 +242,12 @@ def test_fix_falls_back_to_an_older_listed_session(setup, fake_claude):
     assert _resumed(fake_claude) == "impl0001-0000-4000-8000-000000000000"
 
 
-def test_fix_starts_fresh_when_the_implement_session_was_removed(setup, fake_claude):
+@pytest.mark.parametrize("uuid", [True, False])
+def test_fix_starts_fresh_when_the_transcript_is_gone_or_the_uuid_is_unknown(setup, fake_claude, uuid):
     db, cfg, tid, pr, fake, _ = setup
-    db.execute("INSERT INTO runs (task_id, role, session_id, started_at, result) VALUES (?, 'implement', 'gone0001', 'x', 'stopped')", (tid,))
+    _run(db, tid, "gone0001", result="stopped", uuid=uuid)
+    if not uuid:
+        fake_claude.transcript("gone0001")
     fake.set_pr(1, ci="red", log="boom")
     fake_claude.behave("sleep 5")
     watch.tick(db, cfg)

@@ -91,7 +91,8 @@ CREATE TABLE runs (
   task_id INTEGER NOT NULL REFERENCES tasks(id),
   pr_id INTEGER REFERENCES prs(id),
   role TEXT NOT NULL,                      -- plan | implement | fix_ci | fix_review | fix_rebase | repo_setup
-  session_id TEXT,
+  session_id TEXT,                         -- short id (first 8 chars of the UUID)
+  session_uuid TEXT,                       -- full session UUID; --resume takes it; NULL for runs from before this column or when the list call failed
   started_at TEXT NOT NULL, ended_at TEXT,
   result TEXT NOT NULL DEFAULT 'running' CHECK (result IN ('running','done','failed','rate_limited','stopped')),
                                            -- done = agent reported, service still has to act; stopped = handled by the service
@@ -254,7 +255,7 @@ def rebase(path: Path, onto: str) -> bool        # False = conflict, left in pro
 def remove(path: Path, delete_branch=False) -> None
 
 # agents.py
-def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str, resume: str | None = None) -> str   # returns the NEW short id; resume stops the old session first
+def start(role: str, run_id: int, cwd: Path, add_dirs: list[Path], name: str, prompt: str, model: str, effort: str, resume: str | None = None) -> tuple[str, str | None]   # returns (short id, session UUID | None); resume is the full UUID and stops the old session first
 def status(session_id: str) -> Literal["running","waiting","exited","unknown"]   # waiting = turn ended, session idle
 def stop(session_id: str) -> None
 def list_sessions() -> dict[str, str]           # session_id -> status, from `claude agents --json`
@@ -373,7 +374,7 @@ Also seen: `state` (`working`/`done`/`blocked`) and `waitingFor` (e.g. `"permiss
 
 A non-zero exit or an empty list `[]` means the background service does not answer. `list_sessions` raises `AgentError` and tq skips the watch for that tick.
 
-**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`, then `claude rm <id>` unless `agents.remove_finished` is `false`. `rm` only drops the session from `claude agents`; the conversation stays available for `claude --resume`. A resume creates a new session id.
+**Rule for tq:** a session that is `waiting` while its run has not called `tq done` / `tq plan submit` is waiting for the user (a question, or the agent stopped early). The service shows `needs_user` and does not count it as a failure. After `tq done`, the service runs `claude stop <id>`, then `claude rm <id>` unless `agents.remove_finished` is `false`. `rm` only drops the session from `claude agents`; the conversation stays, and tq resumes it by `runs.session_uuid`, so a removed session does not need to be listed.
 
 ### Logs
 `claude logs <id>` returns raw terminal output with ANSI codes. It is not useful for machine reading.
@@ -389,7 +390,7 @@ of the process that ran `claude --bg`. Consequences:
 - `TQ_RUN_ID` never reached the agents; `tq plan submit` failed. A `.tq-run` file in the session folder also failed:
   two fix runs of one multi-repo task share that folder, so the second run overwrote the first run's id.
   Fix: an agent `tq` call finds its run by `CLAUDE_CODE_SESSION_ID[:8]` = `runs.session_id`, newest run first
-  (if `claude --bg --resume` keeps the short id, a fix run that resumes the implement session shares it; not measured). An id that matches no run (the user's own
+  (measured: `claude --bg --resume` of a stopped session keeps the short id, so the implement run and a fix run that resumes it share `session_id`; the newest run wins). An id that matches no run (the user's own
   interactive session) is not agent context. Measured on Claude Code 2.1.337:
   - every agent shell, subagents included, has `CLAUDE_CODE_SESSION_ID` (full UUID); its first 8 characters are
     the short id that `claude --bg` prints;
@@ -498,8 +499,13 @@ tq's flags and sandbox settings in a folder under `~/.tq/worktrees`, model haiku
   It needs the full UUID, the `sessionId` field of `claude agents --json --all`.
 - `--resume` starts a NEW session (probe 2026-12-07, Claude Code v2.1.337). It has a new short id and a new `sessionId` UUID, and keeps the full earlier conversation.
   The CLI prints `note: session <old> is already running in the background, so this started a copy as <new>. ...` before `backgrounded · <new> · <name>`.
+- Probe 2026-12-07, Claude Code 2.1.339: `claude --bg` ignores `--session-id`, so tq cannot choose the UUID. The new session is in `claude agents --json --all` with its `sessionId` right after `claude --bg` returns; the short id is its first 8 characters.
+- After `claude stop` + `claude rm`, `claude --bg --resume <full UUID>` works, keeps the conversation, and reuses the same short id and UUID. Resuming a session that still runs makes a copy with a new id. Callers store whatever `start` returns.
+- `claude --bg --resume <uuid>` without a transcript exits 0 and prints `backgrounded · …`; the session then crashes with "No conversation found" and restarts every 10 s (listed without `pid`). Claude deletes transcripts after `cleanupPeriodDays` (default 30). A transcript is `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<cwd slug>/<uuid>.jsonl`.
+- **`session_uuid` rule:** `agents.start` reads the UUID from `claude agents` once, right after the start, and callers store it in `runs.session_uuid`. If that read fails it is NULL; a started session is never a failed start. Own resumes (check retry, plan resume, rate-limit resume, `resume_fix`) use `agents.resume_id(run)` = `session_uuid`, or for runs from before the column the `full_id(session_id)` lookup.
+- `watch.start_fix` resumes the newest implement or fix run of the task that has a `session_uuid` and for which `agents.resumable(uuid)` finds a transcript. Otherwise it starts fresh. If Claude's file layout changes, the check returns False and the fix starts fresh.
 - The old session stays in `claude agents --json --all` with its `sessionId` and without `pid` once stopped. Without a stop it stays alive and idle.
-- **Rule:** `agents.start(resume=X)` runs `claude stop X` first. A nonzero exit of that `claude stop` raises `AgentError`, and no new session starts. `claude stop` exits 0 for a session that is already stopped. Other stops and `claude rm` stay best-effort. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned id as the run's `session_id`.
+- **Rule:** `agents.start(resume=U)` runs `claude stop U[:8]` first. A nonzero exit of that `claude stop` raises `AgentError`, and no new session starts. `claude stop` exits 0 for a session that is already stopped. For a removed session (`claude rm`) it exits 1 with "No session matching"; `start` treats that as a good stop (probe 2026-12-07). Other stops and `claude rm` stay best-effort. Every caller (`implement.finish`, `plan.resume`, `watch.start_fix`) stores the returned short id as `session_id` and the UUID as `session_uuid`.
 - A background session whose process exits unexpectedly (e.g. its daemon was killed) is restarted by Claude Code with the same short id and sessionId and a "Continue from where you left off ... automatically restarted" prompt. Until then it is listed without `pid`. Observed on 2.1.337/2.1.339, gap ~10 s. Hence the `MAX_MISSES` grace for `exited`.
 - A session stuck in the picker has a `pid` but no `status`. Liveness is therefore "has a pid", not "has a status".
 - A nonzero exit of `claude agents --json --all` raises `AgentError` with the exit code and stderr. It never reads as "no session" or "session removed".
